@@ -1,0 +1,325 @@
+import React, { useState } from 'react';
+import { useParams, Link, useNavigate } from 'react-router-dom';
+import { 
+  MapPin, Star, Shield, Clock, Check, 
+  AlertCircle, ChevronRight, ArrowLeft 
+} from 'lucide-react';
+import { useAppStore } from '@/services/store';
+import { formatCurrency, calculateCheckoutTime } from '@/lib/utils';
+import { Button } from '@/components/ui/Button';
+import { Badge } from '@/components/ui/Badge';
+import { BookingDuration } from '@/types';
+
+export const HotelDetails: React.FC = () => {
+  const { id } = useParams<{ id: string }>();
+  const navigate = useNavigate();
+  const { hotels, rooms, searchFilters, createBookingHold } = useAppStore();
+
+  const hotel = hotels.find(h => h.id === id);
+  const hotelRooms = rooms.filter(r => r.hotel_id === id && r.is_active);
+
+  const [selectedDuration, setSelectedDuration] = useState<BookingDuration>(searchFilters.duration || 4);
+  const [checkInDate, setCheckInDate] = useState(searchFilters.date || new Date().toISOString().split('T')[0]);
+  const [checkInTime, setCheckInTime] = useState(searchFilters.time || '12:00');
+  const [activeImageIdx, setActiveImageIdx] = useState(0);
+  const [holdError, setHoldError] = useState<string | null>(null);
+
+  if (!hotel) {
+    return (
+      <div className="min-h-screen bg-[#F8FAFC] flex flex-col items-center justify-center text-slate-900 p-4">
+        <h2 className="text-2xl font-bold mb-2">Hotel Not Found</h2>
+        <p className="text-slate-500 mb-6">The requested hotel property does not exist or has been unlisted.</p>
+        <Link to="/search">
+          <Button variant="primary">Return to Search</Button>
+        </Link>
+      </div>
+    );
+  }
+
+  const handleBookRoom = (roomId: string) => {
+    setHoldError(null);
+    const result = createBookingHold(roomId, checkInDate, checkInTime, selectedDuration);
+    if (!result.success) {
+      setHoldError(result.error || 'Room slot unavailable.');
+      return;
+    }
+
+    navigate(`/checkout/${result.hold?.id}`);
+  };
+
+  return (
+    <div className="min-h-screen bg-white text-slate-900 py-8">
+      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
+        {/* Breadcrumb */}
+        <div className="flex items-center gap-2 text-xs text-slate-500 mb-6 font-medium">
+          <Link to="/" className="hover:text-slate-900">Home</Link>
+          <ChevronRight className="w-3.5 h-3.5" />
+          <Link to="/search" className="hover:text-slate-900">Lucknow Stays</Link>
+          <ChevronRight className="w-3.5 h-3.5" />
+          <span className="text-slate-900 font-bold truncate">{hotel.name}</span>
+        </div>
+
+        {/* Title Header */}
+        <div className="flex flex-col md:flex-row md:items-start justify-between gap-4 mb-6">
+          <div>
+            <div className="flex items-center gap-2 mb-2">
+              <Badge variant="blue">{hotel.area}</Badge>
+              <span className="text-xs text-emerald-700 font-bold flex items-center gap-1 bg-emerald-50 px-2 py-0.5 rounded-full border border-emerald-200">
+                <Shield className="w-3.5 h-3.5" /> Verified Hourly Partner
+              </span>
+            </div>
+            <h1 className="text-3xl sm:text-4xl font-extrabold text-slate-900 mb-2">{hotel.name}</h1>
+            <p className="text-sm text-slate-600 flex items-center gap-1.5 font-medium">
+              <MapPin className="w-4 h-4 text-blue-600 shrink-0" />
+              {hotel.address}, {hotel.city} - {hotel.pincode}
+            </p>
+          </div>
+
+          <div className="flex items-center gap-3 self-start">
+            <div className="px-4 py-2 bg-white border border-slate-200 rounded-2xl flex items-center gap-2 shadow-sm">
+              <Star className="w-5 h-5 fill-amber-400 text-amber-400" />
+              <div>
+                <span className="text-lg font-bold text-slate-900">{hotel.rating.toFixed(1)}</span>
+                <span className="text-xs text-slate-500 block font-medium">{hotel.review_count} Reviews</span>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        {/* Gallery */}
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-4 mb-10">
+          <div className="md:col-span-2 h-[340px] sm:h-[440px] rounded-3xl overflow-hidden bg-slate-100 shadow-sm border border-slate-200">
+            <img 
+              src={hotel.images[activeImageIdx] || hotel.images[0]} 
+              alt={hotel.name} 
+              className="w-full h-full object-cover"
+            />
+          </div>
+          <div className="flex md:flex-col gap-3 overflow-x-auto md:overflow-y-auto max-h-[440px]">
+            {hotel.images.map((img, idx) => (
+              <button
+                key={idx}
+                onClick={() => setActiveImageIdx(idx)}
+                className={`relative w-28 md:w-full h-24 md:h-32 shrink-0 rounded-2xl overflow-hidden border-2 transition-all shadow-sm ${
+                  activeImageIdx === idx ? 'border-blue-600 scale-[0.98]' : 'border-transparent opacity-80 hover:opacity-100'
+                }`}
+              >
+                <img src={img} alt="" className="w-full h-full object-cover" />
+              </button>
+            ))}
+          </div>
+        </div>
+
+        {holdError && (
+          <div className="mb-8 p-4 bg-rose-50 border border-rose-200 rounded-2xl flex items-center gap-3 text-rose-800 text-sm font-semibold">
+            <AlertCircle className="w-5 h-5 shrink-0 text-rose-600" />
+            <span>{holdError}</span>
+          </div>
+        )}
+
+        <div className="grid grid-cols-1 lg:grid-cols-3 gap-10">
+          {/* Left Column */}
+          <div className="lg:col-span-2 space-y-10">
+            <section className="bg-white border border-slate-200 rounded-3xl p-6 sm:p-8 shadow-sm">
+              <h2 className="text-lg font-bold text-slate-900 mb-3">About This Property</h2>
+              <p className="text-sm text-slate-600 leading-relaxed mb-4 font-medium">
+                {hotel.description}
+              </p>
+              <div className="p-3 bg-slate-50 border border-slate-200 rounded-xl text-xs text-slate-700 flex items-center gap-2 font-medium">
+                <Clock className="w-4 h-4 text-blue-600 shrink-0" />
+                <span>
+                  Check-in instructions: <span className="text-slate-900 font-bold">{hotel.check_in_instructions}</span>
+                </span>
+              </div>
+            </section>
+
+            {/* Amenities */}
+            <section className="bg-white border border-slate-200 rounded-3xl p-6 sm:p-8 shadow-sm">
+              <h2 className="text-lg font-bold text-slate-900 mb-4">Property Amenities</h2>
+              <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
+                {hotel.amenities.map((amenity, idx) => (
+                  <div key={idx} className="flex items-center gap-2 text-xs text-slate-700 font-semibold">
+                    <Check className="w-4 h-4 text-emerald-600 shrink-0" />
+                    <span>{amenity}</span>
+                  </div>
+                ))}
+              </div>
+            </section>
+
+            {/* Rooms */}
+            <section className="space-y-6">
+              <div>
+                <h2 className="text-2xl font-bold text-slate-900">Available Room Types</h2>
+                <p className="text-xs text-slate-500 mt-1 font-medium">
+                  Select your room. Inventory is verified in real-time before slot reservation.
+                </p>
+              </div>
+
+              {hotelRooms.length === 0 ? (
+                <div className="p-8 text-center bg-white border border-slate-200 rounded-2xl text-slate-500 text-sm">
+                  No rooms currently active for this property.
+                </div>
+              ) : (
+                hotelRooms.map(room => {
+                  const rateKey = `hours_${selectedDuration}` as keyof typeof room.hourly_rates;
+                  const currentRate = room.hourly_rates[rateKey] || 999;
+                  const checkoutCalc = calculateCheckoutTime(checkInTime, selectedDuration);
+
+                  return (
+                    <div 
+                      key={room.id}
+                      className="bg-white border border-slate-200 hover:border-slate-300 rounded-3xl overflow-hidden transition-all duration-200 flex flex-col sm:flex-row shadow-sm"
+                    >
+                      <div className="sm:w-64 h-48 sm:h-auto shrink-0 bg-slate-100">
+                        <img 
+                          src={room.images[0] || hotel.images[0]} 
+                          alt={room.name}
+                          className="w-full h-full object-cover" 
+                        />
+                      </div>
+
+                      <div className="p-6 flex-1 flex flex-col justify-between">
+                        <div>
+                          <div className="flex items-center justify-between gap-2 mb-2">
+                            <h3 className="text-lg font-bold text-slate-900">{room.name}</h3>
+                            <span className="text-xs font-bold px-2.5 py-1 bg-slate-100 border border-slate-200 rounded-lg text-slate-700">
+                              {room.bed_type}
+                            </span>
+                          </div>
+
+                          <div className="flex flex-wrap gap-2 text-xs text-slate-500 mb-4 font-medium">
+                            <span>Max {room.capacity} Guests</span>
+                            <span>•</span>
+                            <span>En-suite Bathroom</span>
+                            <span>•</span>
+                            <span>Dedicated Work Desk</span>
+                          </div>
+
+                          {/* Rate matrix */}
+                          <div className="grid grid-cols-4 gap-2 mb-4 bg-slate-50 p-2 rounded-2xl border border-slate-100">
+                            {([2, 4, 6, 12] as const).map(d => (
+                              <button
+                                key={d}
+                                onClick={() => setSelectedDuration(d)}
+                                className={`text-center py-1.5 px-2 rounded-xl text-xs font-bold transition-colors ${
+                                  selectedDuration === d 
+                                    ? 'bg-blue-600 text-white shadow-sm' 
+                                    : 'text-slate-600 hover:bg-slate-200'
+                                }`}
+                              >
+                                <div>{d}h</div>
+                                <div className="text-[10px] opacity-80">
+                                  ₹{room.hourly_rates[`hours_${d}`]}
+                                </div>
+                              </button>
+                            ))}
+                          </div>
+                        </div>
+
+                        <div className="pt-4 border-t border-slate-100 flex items-center justify-between gap-4">
+                          <div>
+                            <div className="text-xs text-slate-500 font-medium">
+                              Total for {selectedDuration} Hours ({checkInTime} to {checkoutCalc})
+                            </div>
+                            <div className="text-xl font-extrabold text-slate-900">
+                              {formatCurrency(currentRate)}
+                              <span className="text-xs font-normal text-slate-500 ml-1">+ taxes</span>
+                            </div>
+                          </div>
+
+                          <Button
+                            variant="primary"
+                            onClick={() => handleBookRoom(room.id)}
+                            className="px-6 shadow-sm"
+                          >
+                            Select & Hold
+                          </Button>
+                        </div>
+                      </div>
+                    </div>
+                  );
+                })
+              )}
+            </section>
+          </div>
+
+          {/* Right Column: Slot Selection Sidebar */}
+          <div className="lg:col-span-1">
+            <div className="bg-white border border-slate-200 rounded-3xl p-6 sticky top-28 space-y-6 shadow-sm">
+              <h3 className="font-bold text-slate-900 text-base">Your Reservation Slot</h3>
+
+              <div className="space-y-4">
+                <div>
+                  <label className="block text-xs font-bold uppercase text-slate-600 mb-1">
+                    Check-in Date
+                  </label>
+                  <input
+                    type="date"
+                    value={checkInDate}
+                    min={new Date().toISOString().split('T')[0]}
+                    onChange={(e) => setCheckInDate(e.target.value)}
+                    className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-sm text-slate-900 font-medium"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-xs font-bold uppercase text-slate-600 mb-1">
+                    Slot Start Time
+                  </label>
+                  <input
+                    type="time"
+                    value={checkInTime}
+                    onChange={(e) => setCheckInTime(e.target.value)}
+                    className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-sm text-slate-900 font-medium"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-xs font-bold uppercase text-slate-600 mb-1">
+                    Stay Duration
+                  </label>
+                  <div className="grid grid-cols-4 gap-1.5">
+                    {([1, 2, 3, 4, 6, 12, 24] as const).map(d => (
+                      <button
+                        key={d}
+                        onClick={() => setSelectedDuration(d)}
+                        className={`py-2 px-1 rounded-xl text-xs font-bold border text-center transition-colors ${
+                          selectedDuration === d
+                            ? 'bg-blue-600 border-blue-600 text-white shadow-sm'
+                            : 'bg-white border-slate-200 text-slate-700 hover:border-slate-300'
+                        }`}
+                      >
+                        {d === 24 ? '24h Full' : `${d}h`}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div className="p-4 bg-slate-50 rounded-2xl text-xs space-y-1.5 border border-slate-100">
+                  <div className="flex justify-between text-slate-500 font-medium">
+                    <span>Check-in:</span>
+                    <span className="text-slate-900 font-bold">{checkInDate} at {checkInTime}</span>
+                  </div>
+                  <div className="flex justify-between text-slate-500 font-medium">
+                    <span>Check-out:</span>
+                    <span className="text-slate-900 font-bold">
+                      {checkInDate} at {calculateCheckoutTime(checkInTime, selectedDuration)}
+                    </span>
+                  </div>
+                  <div className="flex justify-between text-slate-500 pt-1 border-t border-slate-200 font-medium">
+                    <span>Total Duration:</span>
+                    <span className="text-blue-600 font-black">{selectedDuration} Hours</span>
+                  </div>
+                </div>
+
+                <p className="text-[11px] text-slate-500 leading-relaxed text-center font-medium">
+                  Select any room on the left to lock your 10-minute hold and proceed to checkout.
+                </p>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+};

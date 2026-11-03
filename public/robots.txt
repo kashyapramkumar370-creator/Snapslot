@@ -1,0 +1,7 @@
+User-agent: *
+Allow: /
+Disallow: /partner/
+Disallow: /staff/
+Disallow: /api/
+
+Sitemap: https://snapslot.com/sitemap.xml
