@@ -32,6 +32,7 @@ import { Membership } from '@/pages/Membership';
 
 // Fast Express Check-in Scanner
 import { PartnerScanner } from '@/pages/staff/PartnerScanner';
+import { ClerkSync } from '@/components/auth/ClerkSync';
 
 // Host Pages
 import { HostDashboard } from '@/pages/host/HostDashboard';
@@ -59,6 +60,7 @@ const PublicLayout: React.FC<{ children: React.ReactNode }> = ({ children }) => 
 export const App: React.FC = () => {
   return (
     <BrowserRouter>
+      <ClerkSync />
       <Routes>
         {/* Customer Public Routes */}
         <Route path="/" element={<PublicLayout><Home /></PublicLayout>} />

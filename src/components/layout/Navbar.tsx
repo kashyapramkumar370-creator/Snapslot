@@ -4,6 +4,7 @@ import {
   Menu, X, ChevronDown, User, Building2, 
   Coins, LogOut, Bed, CalendarCheck 
 } from 'lucide-react';
+import { useClerk } from '@clerk/clerk-react';
 import { useAppStore } from '@/services/store';
 import { SnapSlotLogo } from '@/components/common/SnapSlotLogo';
 
@@ -11,6 +12,7 @@ export const Navbar: React.FC = () => {
   const navigate = useNavigate();
   const location = useLocation();
   const { currentUser, logout } = useAppStore();
+  const clerk = useClerk();
   const [isMenuOpen, setIsMenuOpen] = useState(false);
   const [isUserDropdownOpen, setIsUserDropdownOpen] = useState(false);
   const dropdownRef = useRef<HTMLDivElement>(null);
@@ -30,7 +32,12 @@ export const Navbar: React.FC = () => {
     };
   }, [isUserDropdownOpen]);
 
-  const handleLogout = () => {
+  const handleLogout = async () => {
+    try {
+      if (clerk && clerk.signOut) {
+        await clerk.signOut();
+      }
+    } catch {}
     logout();
     setIsUserDropdownOpen(false);
     setIsMenuOpen(false);
