@@ -222,7 +222,8 @@ export const useAppStore = create<AppState>((set, get) => ({
         phone: '+91 98765 00000',
         role: role,
         city: 'Lucknow',
-        wallet_balance: role === 'customer' ? 100 : 0,
+        wallet_balance: 0,
+        id_verified: false,
         created_at: new Date().toISOString()
       };
       const updatedList = [...registeredUsers, newProfile];
@@ -388,7 +389,8 @@ export const useAppStore = create<AppState>((set, get) => ({
           phone: guestPhone || '+91 98765 00000',
           role: 'customer',
           city: hotel.city,
-          wallet_balance: 100,
+          wallet_balance: 0,
+          id_verified: false,
           created_at: new Date().toISOString()
         };
         updatedUsers.push(activeUser);
@@ -400,11 +402,15 @@ export const useAppStore = create<AppState>((set, get) => ({
     const rateKey = `hours_${hold.duration_hours}` as keyof typeof room.hourly_rates;
     const basePrice = room.hourly_rates[rateKey] || 999;
     
-    // Transparent pricing
-    const taxes = Math.round(basePrice * 0.12); // 12% GST
+    // Transparent pricing with guest count calculation
+    const extraGuestsCount = Math.max(0, ((adultsCount || 1) + (childrenCount || 0)) - 1);
+    const extraGuestFee = extraGuestsCount * (room.extra_guest_charge || 300);
+    const roomSubtotal = basePrice + extraGuestFee;
+
+    const taxes = Math.round(roomSubtotal * 0.12); // 12% GST
     const platformFee = 49;
     const discount = couponCode === 'SNAPFIRST' ? 100 : 0;
-    const total = basePrice + taxes + platformFee - discount;
+    const total = roomSubtotal + taxes + platformFee - discount;
 
     const isStudy = hotel.id.startsWith('std-') || hotel.name.toLowerCase().includes('library') || (hotel as any).property_type === 'study';
     const isGaming = hotel.id.startsWith('gam-') || hotel.name.toLowerCase().includes('gaming') || (hotel as any).property_type === 'gaming';

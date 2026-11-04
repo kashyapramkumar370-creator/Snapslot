@@ -22291,10 +22291,12 @@ var INITIAL_PROFILES = [
     role: "customer",
     city: "Lucknow",
     address: "B-14, Sector B, Aliganj, Lucknow",
+    govt_id_type: "Aadhaar Card",
+    govt_id_number: "\u2022\u2022\u2022\u2022 \u2022\u2022\u2022\u2022 4321",
     id_verified: true,
     emergency_contact: "+91 94150 11223 (Father)",
     avatar_url: "https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=200&auto=format&fit=crop&q=80",
-    wallet_balance: 350,
+    wallet_balance: 0,
     created_at: (/* @__PURE__ */ new Date()).toISOString()
   },
   {

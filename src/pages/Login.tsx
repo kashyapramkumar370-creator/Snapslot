@@ -38,7 +38,7 @@ export const Login: React.FC = () => {
         if (role === 'host') {
           navigate('/host/dashboard');
         } else {
-          navigate('/profile');
+          navigate('/search');
         }
       } else {
         setError(res.error || 'Invalid email or password. Please try again.');

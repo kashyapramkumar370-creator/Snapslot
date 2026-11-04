@@ -3,7 +3,7 @@ import { Link, useNavigate } from 'react-router-dom';
 import { 
   User, Phone, Mail, MapPin, ShieldCheck, 
   Coins, Calendar, Building2, CheckCircle2, 
-  Camera, ArrowRight, Clock, AlertCircle, FileText, Check 
+  Camera, ArrowRight, Clock, AlertCircle, FileText, Check, CalendarCheck 
 } from 'lucide-react';
 import { useAppStore } from '@/services/store';
 import { Button } from '@/components/ui/Button';
@@ -21,6 +21,8 @@ export const Profile: React.FC = () => {
   const [city, setCity] = useState(currentUser?.city || 'Lucknow');
   const [address, setAddress] = useState(currentUser?.address || '');
   const [emergencyContact, setEmergencyContact] = useState(currentUser?.emergency_contact || '');
+  const [govtIdType, setGovtIdType] = useState(currentUser?.govt_id_type || 'Aadhaar Card');
+  const [govtIdNumber, setGovtIdNumber] = useState(currentUser?.govt_id_number || '');
   const [avatarUrl, setAvatarUrl] = useState(
     currentUser?.avatar_url || 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=300&auto=format&fit=crop&q=80'
   );
@@ -37,6 +39,8 @@ export const Profile: React.FC = () => {
       setCity(currentUser.city || 'Lucknow');
       setAddress(currentUser.address || '');
       setEmergencyContact(currentUser.emergency_contact || '');
+      setGovtIdType(currentUser.govt_id_type || 'Aadhaar Card');
+      setGovtIdNumber(currentUser.govt_id_number || '');
       if (currentUser.avatar_url) {
         setAvatarUrl(currentUser.avatar_url);
       }
@@ -63,6 +67,8 @@ export const Profile: React.FC = () => {
       city,
       address,
       emergency_contact: emergencyContact,
+      govt_id_type: govtIdType,
+      govt_id_number: govtIdNumber,
       avatar_url: avatarUrl
     };
 
@@ -156,10 +162,10 @@ export const Profile: React.FC = () => {
                   {isEditing ? 'Cancel Editing' : 'Edit Profile Details'}
                 </Button>
 
-                <Link to="/partner-register">
-                  <Button variant="secondary" size="sm" className="gap-1.5 font-bold text-blue-700">
-                    <Building2 className="w-4 h-4" />
-                    List Your Hotel
+                <Link to="/my-bookings">
+                  <Button variant="secondary" size="sm" className="gap-1.5 font-bold text-slate-700">
+                    <CalendarCheck className="w-4 h-4" />
+                    My Bookings
                   </Button>
                 </Link>
               </div>
@@ -296,6 +302,36 @@ export const Profile: React.FC = () => {
                     />
                   </div>
 
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-2 border-t border-slate-100">
+                    <div>
+                      <label className="block text-xs font-bold uppercase tracking-wider text-slate-700 mb-1">
+                        Govt ID Document Type
+                      </label>
+                      <select
+                        value={govtIdType}
+                        onChange={(e) => setGovtIdType(e.target.value)}
+                        className="w-full text-xs font-semibold bg-white border border-slate-200 rounded-xl px-3 py-2.5 text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-500"
+                      >
+                        <option value="Aadhaar Card">Aadhaar Card</option>
+                        <option value="Driving License">Driving License</option>
+                        <option value="Voter ID">Voter ID</option>
+                        <option value="Passport">Passport</option>
+                      </select>
+                    </div>
+
+                    <div>
+                      <label className="block text-xs font-bold uppercase tracking-wider text-slate-700 mb-1">
+                        Govt ID Number
+                      </label>
+                      <Input
+                        type="text"
+                        value={govtIdNumber}
+                        onChange={(e) => setGovtIdNumber(e.target.value)}
+                        placeholder="e.g. 5678 1234 9012"
+                      />
+                    </div>
+                  </div>
+
                   <div className="pt-4 border-t border-slate-100 flex items-center justify-end gap-3">
                     <Button type="button" variant="secondary" onClick={() => setIsEditing(false)}>
                       Cancel
@@ -340,14 +376,27 @@ export const Profile: React.FC = () => {
                     <span className="text-slate-400 font-semibold uppercase tracking-wider block mb-1">
                       Address
                     </span>
-                    <p className="text-xs text-slate-700">{address}</p>
+                    <p className="text-xs text-slate-700">{address || 'No address added yet'}</p>
                   </div>
 
-                  <div className="sm:col-span-2">
+                  <div>
+                    <span className="text-slate-400 font-semibold uppercase tracking-wider block mb-1">
+                      Government ID
+                    </span>
+                    {currentUser.govt_id_number ? (
+                      <p className="text-xs font-bold text-slate-800">
+                        {currentUser.govt_id_type || 'ID'}: {currentUser.govt_id_number}
+                      </p>
+                    ) : (
+                      <p className="text-xs text-slate-500 italic">Not provided yet</p>
+                    )}
+                  </div>
+
+                  <div>
                     <span className="text-slate-400 font-semibold uppercase tracking-wider block mb-1">
                       Emergency Contact
                     </span>
-                    <p className="text-xs text-slate-700">{emergencyContact}</p>
+                    <p className="text-xs text-slate-700">{emergencyContact || 'Not specified'}</p>
                   </div>
                 </div>
               )}
@@ -357,18 +406,22 @@ export const Profile: React.FC = () => {
             <div className="bg-white border border-slate-200 rounded-3xl p-6 sm:p-8 shadow-sm">
               <div className="flex items-start justify-between gap-4">
                 <div className="flex items-start gap-3">
-                  <div className="p-3 bg-blue-50 text-blue-600 rounded-2xl">
+                  <div className={`p-3 ${currentUser.id_verified ? 'bg-emerald-50 text-emerald-600' : 'bg-blue-50 text-blue-600'} rounded-2xl`}>
                     <ShieldCheck className="w-6 h-6" />
                   </div>
                   <div>
                     <h3 className="text-base font-bold text-slate-900">Identity Verification</h3>
                     <p className="text-xs text-slate-500 mt-0.5">
-                      Government-issued ID (Aadhaar, Passport, Driving License, or Voter ID) will be verified by hotel staff at check-in. SnapSlot does not collect or store your ID documents.
+                      {currentUser.govt_id_number 
+                        ? `${currentUser.govt_id_type || 'Govt ID'} (${currentUser.govt_id_number}) is recorded. Please carry physical ID during hotel check-in.`
+                        : 'Government-issued ID (Aadhaar, Passport, Driving License, or Voter ID) will be verified by hotel staff at check-in.'}
                     </p>
                   </div>
                 </div>
 
-                <Badge variant="blue" size="sm">At Check-in</Badge>
+                <Badge variant={currentUser.id_verified ? 'emerald' : 'blue'} size="sm">
+                  {currentUser.id_verified ? 'Verified ✓' : 'At Check-in'}
+                </Badge>
               </div>
             </div>
           </div>
@@ -384,15 +437,15 @@ export const Profile: React.FC = () => {
               <div className="space-y-3">
                 <div className="flex items-center justify-between p-3 bg-slate-50 rounded-2xl">
                   <span className="text-xs font-semibold text-slate-700">Account Type</span>
-                  <span className="text-xs font-bold text-blue-700 bg-blue-50 px-2.5 py-1 rounded-lg border border-blue-200">
-                    Verified Customer
+                  <span className={`text-xs font-bold ${currentUser.id_verified ? 'text-blue-700 bg-blue-50 border-blue-200' : 'text-slate-700 bg-slate-100 border-slate-200'} px-2.5 py-1 rounded-lg border`}>
+                    {currentUser.role === 'host' ? 'Hotel Partner' : currentUser.id_verified ? 'Verified Customer' : 'Registered Customer'}
                   </span>
                 </div>
 
                 <div className="flex items-center justify-between p-3 bg-slate-50 rounded-2xl">
                   <span className="text-xs font-semibold text-slate-700">Security Status</span>
-                  <span className="text-xs font-bold text-emerald-700 bg-emerald-50 px-2.5 py-1 rounded-lg border border-emerald-200">
-                    ID Active
+                  <span className={`text-xs font-bold ${currentUser.id_verified ? 'text-emerald-700 bg-emerald-50 border-emerald-200' : 'text-amber-700 bg-amber-50 border-amber-200'} px-2.5 py-1 rounded-lg border`}>
+                    {currentUser.id_verified ? 'ID Verified' : 'Verify at Check-in'}
                   </span>
                 </div>
 
@@ -403,20 +456,20 @@ export const Profile: React.FC = () => {
               </div>
             </div>
 
-            {/* List Your Hotel CTA Box */}
-            <div className="bg-gradient-to-br from-blue-50 to-indigo-50 border border-blue-200 rounded-3xl p-6 shadow-sm space-y-3">
+            {/* Quick Action: Search & Explore Stays */}
+            <div className="bg-gradient-to-br from-slate-900 to-slate-800 text-white rounded-3xl p-6 shadow-sm space-y-3">
               <div className="flex items-center gap-2.5">
                 <div className="p-2 bg-blue-600 text-white rounded-xl">
-                  <Building2 className="w-5 h-5" />
+                  <CalendarCheck className="w-5 h-5" />
                 </div>
-                <h3 className="font-bold text-slate-900 text-sm">List Your Hotel</h3>
+                <h3 className="font-bold text-white text-sm">Need a Short Stay?</h3>
               </div>
-              <p className="text-xs text-slate-600 leading-relaxed">
-                Partner with SnapSlot to monetize daytime and hourly rooms across Lucknow. Boost your property's room revenue with instant verified guest bookings.
+              <p className="text-xs text-slate-300 leading-relaxed">
+                Book hourly slots from 1 to 24 hours in top verified Lucknow hotels. Flexible check-in, transparent hourly rates & zero advance fees.
               </p>
-              <Link to="/partner-register" className="block pt-1">
-                <Button variant="primary" size="sm" className="w-full bg-blue-600 hover:bg-blue-700">
-                  Register Your Property
+              <Link to="/search" className="block pt-1">
+                <Button variant="primary" size="sm" className="w-full bg-blue-600 hover:bg-blue-500 text-white font-bold">
+                  Explore Hourly Hotels
                 </Button>
               </Link>
             </div>

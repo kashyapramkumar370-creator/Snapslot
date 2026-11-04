@@ -2,7 +2,7 @@ import React, { useState, useRef, useEffect } from 'react';
 import { Link, useNavigate, useLocation } from 'react-router-dom';
 import { 
   Menu, X, ChevronDown, User, Building2, 
-  Coins, LogOut, Bed 
+  Coins, LogOut, Bed, CalendarCheck 
 } from 'lucide-react';
 import { useAppStore } from '@/services/store';
 import { SnapSlotLogo } from '@/components/common/SnapSlotLogo';
@@ -76,14 +76,16 @@ export const Navbar: React.FC = () => {
 
           {/* Desktop Right Actions: List Your Hotel & Profile */}
           <div className="hidden md:flex items-center gap-3.5">
-            {/* List Your Hotel Button */}
-            <Link 
-              to="/partner-register" 
-              className="text-xs font-bold text-slate-800 hover:text-blue-600 transition-colors flex items-center gap-1.5 px-4 py-2 rounded-xl bg-slate-50 hover:bg-slate-100 border border-slate-200 shadow-xs"
-            >
-              <Building2 className="w-4 h-4 text-blue-600" />
-              <span>List Your Hotel</span>
-            </Link>
+            {/* List Your Hotel Button - Only shown when guest/not logged in */}
+            {!currentUser && (
+              <Link 
+                to="/partner-register" 
+                className="text-xs font-bold text-slate-800 hover:text-blue-600 transition-colors flex items-center gap-1.5 px-4 py-2 rounded-xl bg-slate-50 hover:bg-slate-100 border border-slate-200 shadow-xs"
+              >
+                <Building2 className="w-4 h-4 text-blue-600" />
+                <span>List Your Hotel</span>
+              </Link>
+            )}
 
             {currentUser ? (
               /* LOGGED IN USER */
@@ -136,12 +138,12 @@ export const Navbar: React.FC = () => {
                         </Link>
 
                         <Link
-                          to="/partner-register"
+                          to="/my-bookings"
                           onClick={() => setIsUserDropdownOpen(false)}
                           className="flex items-center gap-2.5 px-3 py-2 text-xs font-bold text-slate-700 rounded-xl hover:bg-slate-50 transition-colors"
                         >
-                          <Building2 className="w-4 h-4 text-slate-500" />
-                          <span>List Your Hotel</span>
+                          <CalendarCheck className="w-4 h-4 text-slate-500" />
+                          <span>My Bookings</span>
                         </Link>
                       </div>
 
@@ -209,14 +211,16 @@ export const Navbar: React.FC = () => {
               );
             })}
 
-            <Link 
-              to="/partner-register" 
-              onClick={() => setIsMenuOpen(false)}
-              className="flex items-center gap-3 px-3 py-2.5 text-sm font-bold text-blue-600 rounded-xl bg-blue-50 border border-blue-200"
-            >
-              <Building2 className="w-4 h-4" />
-              <span>List Your Hotel</span>
-            </Link>
+            {!currentUser && (
+              <Link 
+                to="/partner-register" 
+                onClick={() => setIsMenuOpen(false)}
+                className="flex items-center gap-3 px-3 py-2.5 text-sm font-bold text-blue-600 rounded-xl bg-blue-50 border border-blue-200"
+              >
+                <Building2 className="w-4 h-4" />
+                <span>List Your Hotel</span>
+              </Link>
+            )}
           </div>
 
           {/* Mobile Auth Actions */}

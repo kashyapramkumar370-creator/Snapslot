@@ -78,11 +78,18 @@ export const Checkout: React.FC = () => {
 
   const rateKey = `hours_${hold.duration_hours}` as keyof typeof room.hourly_rates;
   const basePrice = room.hourly_rates[rateKey] || 999;
-  const taxes = Math.round(basePrice * 0.12);
+  
+  // Extra guest charge beyond 1 adult: ₹300 per extra adult/child beyond standard room single occupancy
+  const extraGuestsCount = Math.max(0, (adultsCount + childrenCount) - 1);
+  const extraGuestFeePerPerson = room.extra_guest_charge || 300;
+  const extraGuestTotal = extraGuestsCount * extraGuestFeePerPerson;
+
+  const roomSubtotal = basePrice + extraGuestTotal;
+  const taxes = Math.round(roomSubtotal * 0.12);
   const platformFee = 49;
   const addonTotal = (includeLuggageAddon ? 79 : 0) + (includeGroomingKit ? 49 : 0);
   const discount = appliedCoupon === 'SNAPFIRST' ? 100 : 0;
-  const totalAmount = basePrice + taxes + platformFee + addonTotal - discount;
+  const totalAmount = roomSubtotal + taxes + platformFee + addonTotal - discount;
   const checkoutTime = calculateCheckoutTime(hold.check_in_time, hold.duration_hours);
 
   const applyCoupon = () => {
@@ -305,66 +312,99 @@ export const Checkout: React.FC = () => {
 
             {/* Payment Method */}
             <div className="bg-white border border-[#E8E5DD] rounded-3xl p-6 sm:p-8 shadow-xs space-y-4">
-              <h2 className="text-base font-bold text-[#252923] font-serif">Select Payment Gateway</h2>
-              <p className="text-xs text-[#70736B] font-medium">
-                PCI-DSS Level 1 Encrypted · Demo Simulation Mode Active
-              </p>
-
-              <div className="space-y-2.5">
-                <label 
-                  onClick={() => setPaymentMethod('upi')}
-                  className={`flex items-center justify-between p-4 rounded-2xl border cursor-pointer transition-all ${
-                    paymentMethod === 'upi' ? 'bg-[#78816B]/10 border-[#78816B] shadow-xs' : 'bg-[#F4F1E9]/40 border-[#E8E5DD]'
-                  }`}
-                >
-                  <div className="flex items-center gap-3">
-                    <Smartphone className="w-5 h-5 text-[#78816B]" />
-                    <div>
-                      <p className="text-xs font-bold text-[#252923]">UPI / QR (Google Pay, PhonePe, Paytm)</p>
-                      <p className="text-[11px] text-[#70736B]">Zero transaction surcharge, instant release</p>
-                    </div>
-                  </div>
-                  <input type="radio" checked={paymentMethod === 'upi'} readOnly className="accent-[#78816B]" />
-                </label>
-
-                <label 
-                  onClick={() => setPaymentMethod('card')}
-                  className={`flex items-center justify-between p-4 rounded-2xl border cursor-pointer transition-all ${
-                    paymentMethod === 'card' ? 'bg-[#78816B]/10 border-[#78816B] shadow-xs' : 'bg-[#F4F1E9]/40 border-[#E8E5DD]'
-                  }`}
-                >
-                  <div className="flex items-center gap-3">
-                    <CreditCard className="w-5 h-5 text-[#78816B]" />
-                    <div>
-                      <p className="text-xs font-bold text-[#252923]">Debit / Credit Card</p>
-                      <p className="text-[11px] text-[#70736B]">Visa, Mastercard, RuPay cards accepted</p>
-                    </div>
-                  </div>
-                  <input type="radio" checked={paymentMethod === 'card'} readOnly className="accent-[#78816B]" />
-                </label>
-
-                {hotel.pay_at_hotel_available && (
-                  <label 
-                    onClick={() => setPaymentMethod('pay_at_hotel')}
-                    className={`flex items-center justify-between p-4 rounded-2xl border cursor-pointer transition-all ${
-                      paymentMethod === 'pay_at_hotel' ? 'bg-[#78816B]/10 border-[#78816B] shadow-xs' : 'bg-[#F4F1E9]/40 border-[#E8E5DD]'
-                    }`}
-                  >
-                    <div className="flex items-center gap-3">
-                      <Building2 className="w-5 h-5 text-emerald-600" />
-                      <div>
-                        <p className="text-xs font-bold text-[#252923]">Pay at Hotel Reception</p>
-                        <p className="text-[11px] text-[#70736B]">Pay cash or UPI upon arrival before check-in key handover</p>
-                      </div>
-                    </div>
-                    <input type="radio" checked={paymentMethod === 'pay_at_hotel'} readOnly className="accent-[#78816B]" />
-                  </label>
-                )}
+              <div className="flex items-center justify-between">
+                <div>
+                  <h2 className="text-base font-bold text-[#252923] font-serif">Payment Options</h2>
+                  <p className="text-xs text-[#70736B] font-medium">
+                    Choose how you want to pay for your stay.
+                  </p>
+                </div>
+                <span className="text-[10px] font-bold uppercase tracking-wider text-emerald-800 bg-emerald-50 px-2.5 py-1 rounded-full border border-emerald-200">
+                  Secure Checkout
+                </span>
               </div>
 
-              <div className="pt-2 flex items-center gap-2 text-[11px] text-[#70736B]">
-                <Lock className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
-                <span>Your booking is only locked and QR released after payment verification.</span>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
+                {/* 1. UPI Payment */}
+                <label 
+                  onClick={() => setPaymentMethod('upi')}
+                  className={`flex items-start gap-3 p-4 rounded-2xl border cursor-pointer transition-all ${
+                    paymentMethod === 'upi' ? 'bg-[#78816B]/15 border-[#78816B] shadow-xs' : 'bg-[#F4F1E9]/40 border-[#E8E5DD] hover:bg-[#F4F1E9]/80'
+                  }`}
+                >
+                  <input type="radio" checked={paymentMethod === 'upi'} readOnly className="accent-[#78816B] mt-1 shrink-0" />
+                  <div>
+                    <div className="flex items-center gap-1.5">
+                      <Smartphone className="w-4 h-4 text-[#78816B]" />
+                      <p className="text-xs font-bold text-[#252923]">UPI / QR Code</p>
+                    </div>
+                    <p className="text-[11px] text-[#70736B] mt-0.5">Google Pay, PhonePe, Paytm, BHIM</p>
+                    <span className="inline-block mt-1 text-[9px] font-bold text-emerald-700 bg-emerald-100/60 px-1.5 py-0.5 rounded">Instant Pass</span>
+                  </div>
+                </label>
+
+                {/* 2. Cards */}
+                <label 
+                  onClick={() => setPaymentMethod('card')}
+                  className={`flex items-start gap-3 p-4 rounded-2xl border cursor-pointer transition-all ${
+                    paymentMethod === 'card' ? 'bg-[#78816B]/15 border-[#78816B] shadow-xs' : 'bg-[#F4F1E9]/40 border-[#E8E5DD] hover:bg-[#F4F1E9]/80'
+                  }`}
+                >
+                  <input type="radio" checked={paymentMethod === 'card'} readOnly className="accent-[#78816B] mt-1 shrink-0" />
+                  <div>
+                    <div className="flex items-center gap-1.5">
+                      <CreditCard className="w-4 h-4 text-[#78816B]" />
+                      <p className="text-xs font-bold text-[#252923]">Debit / Credit Card</p>
+                    </div>
+                    <p className="text-[11px] text-[#70736B] mt-0.5">Visa, MasterCard, RuPay, Diners</p>
+                    <span className="inline-block mt-1 text-[9px] font-bold text-slate-600 bg-slate-200/60 px-1.5 py-0.5 rounded">All Banks</span>
+                  </div>
+                </label>
+
+                {/* 3. Net Banking */}
+                <label 
+                  onClick={() => setPaymentMethod('netbanking')}
+                  className={`flex items-start gap-3 p-4 rounded-2xl border cursor-pointer transition-all ${
+                    paymentMethod === 'netbanking' ? 'bg-[#78816B]/15 border-[#78816B] shadow-xs' : 'bg-[#F4F1E9]/40 border-[#E8E5DD] hover:bg-[#F4F1E9]/80'
+                  }`}
+                >
+                  <input type="radio" checked={paymentMethod === 'netbanking'} readOnly className="accent-[#78816B] mt-1 shrink-0" />
+                  <div>
+                    <div className="flex items-center gap-1.5">
+                      <Building2 className="w-4 h-4 text-[#78816B]" />
+                      <p className="text-xs font-bold text-[#252923]">Net Banking</p>
+                    </div>
+                    <p className="text-[11px] text-[#70736B] mt-0.5">SBI, HDFC, ICICI, Axis & 50+ banks</p>
+                    <span className="inline-block mt-1 text-[9px] font-bold text-slate-600 bg-slate-200/60 px-1.5 py-0.5 rounded">Direct Transfer</span>
+                  </div>
+                </label>
+
+                {/* 4. Pay at Hotel Reception */}
+                <label 
+                  onClick={() => setPaymentMethod('pay_at_hotel')}
+                  className={`flex items-start gap-3 p-4 rounded-2xl border cursor-pointer transition-all ${
+                    paymentMethod === 'pay_at_hotel' ? 'bg-emerald-50 border-emerald-600 shadow-xs' : 'bg-[#F4F1E9]/40 border-[#E8E5DD] hover:bg-[#F4F1E9]/80'
+                  }`}
+                >
+                  <input type="radio" checked={paymentMethod === 'pay_at_hotel'} readOnly className="accent-emerald-600 mt-1 shrink-0" />
+                  <div>
+                    <div className="flex items-center gap-1.5">
+                      <Building2 className="w-4 h-4 text-emerald-700" />
+                      <p className="text-xs font-bold text-emerald-900">Pay at Hotel Reception</p>
+                    </div>
+                    <p className="text-[11px] text-[#70736B] mt-0.5">Pay via Cash / UPI at hotel check-in desk</p>
+                    <span className="inline-block mt-1 text-[9px] font-bold text-emerald-800 bg-emerald-100 px-1.5 py-0.5 rounded">No Advance Required</span>
+                  </div>
+                </label>
+              </div>
+
+              <div className="pt-2 flex items-center gap-2 text-[11px] text-[#70736B] bg-[#F4F1E9]/60 p-3 rounded-xl border border-[#E8E5DD]">
+                <Lock className="w-4 h-4 text-emerald-600 shrink-0" />
+                <span>
+                  {paymentMethod === 'pay_at_hotel' 
+                    ? 'Slot is reserved immediately. You can pay cash or scan hotel UPI QR at the reception desk.'
+                    : 'Encrypted 256-bit instant online settlement. SecurePass digital room key released immediately.'}
+                </span>
               </div>
             </div>
 
@@ -422,6 +462,12 @@ export const Checkout: React.FC = () => {
                   <span>Room Tariff ({hold.duration_hours}h)</span>
                   <span className="text-[#252923] font-bold">{formatCurrency(basePrice)}</span>
                 </div>
+                {extraGuestTotal > 0 && (
+                  <div className="flex justify-between text-amber-900 font-bold bg-amber-50/80 px-2 py-1 rounded-lg border border-amber-200">
+                    <span>Extra Guests ({extraGuestsCount} × ₹{extraGuestFeePerPerson})</span>
+                    <span>+{formatCurrency(extraGuestTotal)}</span>
+                  </div>
+                )}
                 <div className="flex justify-between">
                   <span>Taxes & GST (12%)</span>
                   <span className="text-[#252923] font-bold">{formatCurrency(taxes)}</span>

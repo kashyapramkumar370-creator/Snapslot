@@ -10,6 +10,8 @@ export interface Profile {
   city?: string;
   address?: string;
   id_verified?: boolean;
+  govt_id_type?: 'aadhaar' | 'passport' | 'voter_id' | 'driving_license' | string;
+  govt_id_number?: string;
   emergency_contact?: string;
   wallet_balance: number;
   created_at: string;
@@ -68,6 +70,7 @@ export interface Room {
   };
   total_inventory: number;
   is_active: boolean;
+  extra_guest_charge?: number; // Supplementary fee per guest beyond standard base (default: ₹300)
   created_at: string;
 }
 
