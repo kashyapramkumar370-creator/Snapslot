@@ -22291,7 +22291,7 @@ var INITIAL_PROFILES = [
     role: "customer",
     city: "Lucknow",
     address: "B-14, Sector B, Aliganj, Lucknow",
-    govt_id_type: "Aadhaar Card",
+    govt_id_type: "aadhaar",
     govt_id_number: "\u2022\u2022\u2022\u2022 \u2022\u2022\u2022\u2022 4321",
     id_verified: true,
     emergency_contact: "+91 94150 11223 (Father)",

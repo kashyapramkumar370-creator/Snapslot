@@ -142,13 +142,29 @@ interface AppState {
 }
 
 // LocalStorage Persistence Keys
-const STORAGE_KEY = 'snapslot_state_v1';
+const STORAGE_KEY = 'snapslot_state_v3';
+
+// Clean up any legacy pre-authenticated sessions from earlier testing
+try {
+  if (typeof window !== 'undefined' && window.localStorage) {
+    localStorage.removeItem('snapslot_state_v1');
+    localStorage.removeItem('snapslot_state_v2');
+    localStorage.removeItem('snapslot_token');
+  }
+} catch (e) {
+  // ignore
+}
 
 function loadPersistedState() {
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
     if (raw) {
-      return JSON.parse(raw);
+      const parsed = JSON.parse(raw);
+      // Ensure demo accounts are NEVER auto-logged in
+      if (parsed.currentUser?.id === 'usr-customer-001' || parsed.currentUser?.id === 'usr-host-001' || parsed.currentUser?.id === 'usr-admin-001') {
+        parsed.currentUser = null;
+      }
+      return parsed;
     }
   } catch (e) {
     console.error('Failed to parse snapslot local state', e);
@@ -181,7 +197,7 @@ if (saved?.bookingHolds) repo.holds = saved.bookingHolds;
 if (saved?.registeredUsers) repo.profiles = saved.registeredUsers;
 
 export const useAppStore = create<AppState>((set, get) => ({
-  currentUser: saved?.currentUser ?? null, // Real login required: NOT auto-logged in!
+  currentUser: null, // ALWAYS START WITH NO USER LOGGED IN! Clean guest state by default
   registeredUsers: saved?.registeredUsers ?? INITIAL_PROFILES,
   setCurrentUser: (user) => {
     if (!user) {
@@ -862,7 +878,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       rooms: INITIAL_ROOMS,
       bookings: [],
       bookingHolds: [],
-      currentUser: INITIAL_PROFILES[0]
+      currentUser: null
     });
   }
 }));

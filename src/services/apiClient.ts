@@ -24,7 +24,7 @@ class ApiClient {
     try {
       const stored = localStorage.getItem('snapslot_token');
       if (stored) return stored;
-      const raw = localStorage.getItem('snapslot_state_v1');
+      const raw = localStorage.getItem('snapslot_state_v3');
       if (raw) {
         const parsed = JSON.parse(raw);
         if (parsed?.currentUser?.id) return `token_${parsed.currentUser.id}`;
