@@ -482,6 +482,9 @@ export const useAppStore = create<AppState>((set, get) => ({
       guest_id_verified: false, // ID verification happens at hotel check-in, not at booking
       checkin_pin: pin,
       payment_id: paymentId,
+      payment_method: paymentId.startsWith('pay_at_hotel') ? 'pay_at_hotel' : 'upi',
+      commission_rate: 0.15,
+      commission_amount: Math.round(basePrice * 0.15),
       payment_status: paymentId.startsWith('pay_at_hotel') ? 'pending' : 'paid',
       created_at: new Date().toISOString(),
       hotel,

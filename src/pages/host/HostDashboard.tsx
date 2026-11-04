@@ -20,6 +20,12 @@ export const HostDashboard: React.FC = () => {
 
   const activeBookings = hostBookings.filter(b => b.status === 'checked_in').length;
   const upcomingBookings = hostBookings.filter(b => b.status === 'confirmed').length;
+  
+  // Pay at Hotel Deliveries & Commission calculation
+  const payAtHotelBookings = hostBookings.filter(b => b.status !== 'cancelled' && (b.payment_id?.startsWith('pay_at_hotel') || b.payment_method === 'pay_at_hotel'));
+  const totalPayAtHotelCollected = payAtHotelBookings.reduce((acc, b) => acc + b.room_price, 0);
+  const commissionOwedToSnapSlot = Math.round(totalPayAtHotelCollected * 0.15);
+
   const totalEarnings = hostBookings
     .filter(b => b.status !== 'cancelled')
     .reduce((acc, b) => acc + (b.room_price * 0.85), 0);
@@ -84,6 +90,15 @@ export const HostDashboard: React.FC = () => {
             <span className="text-[10px] text-emerald-700 font-bold mt-1 block">85% Host Payout Share</span>
           </div>
 
+          <div className="bg-white border border-rose-200 rounded-3xl p-6 shadow-sm bg-rose-50/30">
+            <div className="flex items-center justify-between mb-3">
+              <span className="text-xs font-bold uppercase tracking-wider text-rose-600">SnapSlot Commission Owed</span>
+              <span className="text-[9px] px-1.5 py-0.5 rounded bg-rose-100 text-rose-700 font-bold">Pay at Hotel</span>
+            </div>
+            <div className="text-2xl font-black text-rose-600">{formatCurrency(commissionOwedToSnapSlot)}</div>
+            <span className="text-[10px] text-rose-600/80 font-medium mt-1 block">15% on {formatCurrency(totalPayAtHotelCollected)} cash collected</span>
+          </div>
+
           <div className="bg-white border border-slate-200 rounded-3xl p-6 shadow-sm">
             <div className="flex items-center justify-between mb-3">
               <span className="text-xs font-bold uppercase tracking-wider text-slate-500">Total Bookings</span>
@@ -91,15 +106,6 @@ export const HostDashboard: React.FC = () => {
             </div>
             <div className="text-2xl font-black text-slate-900">{hostBookings.length}</div>
             <span className="text-[10px] text-blue-700 font-bold mt-1 block">{upcomingBookings} Upcoming slots</span>
-          </div>
-
-          <div className="bg-white border border-slate-200 rounded-3xl p-6 shadow-sm">
-            <div className="flex items-center justify-between mb-3">
-              <span className="text-xs font-bold uppercase tracking-wider text-slate-500">Active Occupants</span>
-              <Users className="w-4 h-4 text-blue-600" />
-            </div>
-            <div className="text-2xl font-black text-slate-900">{activeBookings}</div>
-            <span className="text-[10px] text-slate-500 font-medium mt-1 block">Currently checked-in</span>
           </div>
 
           <div className="bg-white border border-slate-200 rounded-3xl p-6 shadow-sm">

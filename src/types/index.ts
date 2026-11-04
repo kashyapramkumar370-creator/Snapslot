@@ -98,6 +98,9 @@ export interface Booking {
   qr_code_data: string;
   checkin_pin: string;
   payment_id?: string;
+  payment_method?: 'pay_at_hotel' | 'upi' | 'card' | 'netbanking';
+  commission_rate?: number; // e.g. 0.15 (15%)
+  commission_amount?: number; // SnapSlot commission e.g. 15% of room_price
   payment_status: 'pending' | 'paid' | 'refunded' | 'failed';
   check_in_timestamp?: string;
   check_out_timestamp?: string;

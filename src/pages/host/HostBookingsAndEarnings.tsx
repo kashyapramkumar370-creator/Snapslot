@@ -37,36 +37,77 @@ export const HostBookings: React.FC = () => {
                 <th className="p-4">Hotel & Room</th>
                 <th className="p-4">Date & Slot</th>
                 <th className="p-4">Duration</th>
-                <th className="p-4">Payout</th>
+                <th className="p-4">Payment Method</th>
+                <th className="p-4">Commission (Owed to SnapSlot)</th>
+                <th className="p-4">Net Hotel Payout</th>
                 <th className="p-4">Status</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-[#1E293B]">
               {hostBookings.length === 0 ? (
                 <tr>
-                  <td colSpan={6} className="p-8 text-center text-slate-500">No bookings on record yet.</td>
+                  <td colSpan={8} className="p-8 text-center text-slate-500">No bookings on record yet.</td>
                 </tr>
               ) : (
-                hostBookings.map(b => (
-                  <tr key={b.id} className="hover:bg-[#131B2E]/50">
-                    <td className="p-4 font-mono font-bold text-blue-400">{b.booking_code}</td>
-                    <td className="p-4">
-                      <div className="font-semibold text-white">{b.hotel?.name}</div>
-                      <div className="text-[10px] text-slate-400">{b.room?.name}</div>
-                    </td>
-                    <td className="p-4">
-                      <div className="text-slate-200">{b.check_in_date}</div>
-                      <div className="text-[10px] text-blue-400">{b.check_in_time} – {b.check_out_time}</div>
-                    </td>
-                    <td className="p-4 font-semibold text-cyan-400">{b.duration_hours}h</td>
-                    <td className="p-4 font-bold text-emerald-400">{formatCurrency(b.room_price * (1 - PLATFORM_COMMISSION_RATE))}</td>
-                    <td className="p-4">
-                      <Badge variant={b.status === 'confirmed' ? 'blue' : b.status === 'checked_in' ? 'emerald' : 'slate'}>
-                        {b.status.replace('_', ' ')}
-                      </Badge>
-                    </td>
-                  </tr>
-                ))
+                hostBookings.map(b => {
+                  const isPayAtHotel = b.payment_id?.startsWith('pay_at_hotel') || b.payment_method === 'pay_at_hotel';
+                  const commission = b.commission_amount || Math.round(b.room_price * PLATFORM_COMMISSION_RATE);
+                  const netPayout = b.room_price - commission;
+
+                  return (
+                    <tr key={b.id} className="hover:bg-[#131B2E]/50">
+                      <td className="p-4 font-mono font-bold text-blue-400">{b.booking_code}</td>
+                      <td className="p-4">
+                        <div className="font-semibold text-white">{b.hotel?.name}</div>
+                        <div className="text-[10px] text-slate-400">{b.room?.name}</div>
+                      </td>
+                      <td className="p-4">
+                        <div className="text-slate-200">{b.check_in_date}</div>
+                        <div className="text-[10px] text-blue-400">{b.check_in_time} – {b.check_out_time}</div>
+                      </td>
+                      <td className="p-4 font-semibold text-cyan-400">{b.duration_hours}h</td>
+                      <td className="p-4">
+                        {isPayAtHotel ? (
+                          <div>
+                            <span className="inline-flex items-center px-2 py-0.5 rounded text-[10px] font-bold bg-amber-500/20 text-amber-300 border border-amber-500/30">
+                              🏨 Pay at Hotel
+                            </span>
+                            <span className="block text-[9px] text-amber-400/80 mt-0.5">Collect Cash at Desk</span>
+                          </div>
+                        ) : (
+                          <span className="inline-flex items-center px-2 py-0.5 rounded text-[10px] font-bold bg-emerald-500/20 text-emerald-300 border border-emerald-500/30">
+                            💳 Prepaid Online
+                          </span>
+                        )}
+                      </td>
+                      <td className="p-4 font-bold text-rose-400">
+                        {isPayAtHotel ? (
+                          <div>
+                            <span>{formatCurrency(commission)} (15%)</span>
+                            <span className="block text-[9px] text-rose-300 font-normal">Hotel owes to SnapSlot</span>
+                          </div>
+                        ) : (
+                          <span className="text-slate-400 text-xs">Pre-deducted</span>
+                        )}
+                      </td>
+                      <td className="p-4 font-bold text-emerald-400">
+                        {isPayAtHotel ? (
+                          <div>
+                            <span>{formatCurrency(b.room_price)} (Retained)</span>
+                            <span className="block text-[9px] text-slate-400 font-normal">Guest pays full to hotel</span>
+                          </div>
+                        ) : (
+                          formatCurrency(netPayout)
+                        )}
+                      </td>
+                      <td className="p-4">
+                        <Badge variant={b.status === 'confirmed' ? 'blue' : b.status === 'checked_in' ? 'emerald' : 'slate'}>
+                          {b.status.replace('_', ' ')}
+                        </Badge>
+                      </td>
+                    </tr>
+                  );
+                })
               )}
             </tbody>
           </table>
@@ -86,6 +127,17 @@ export const HostEarnings: React.FC = () => {
   const activeBookings = hostBookings.filter(b => b.status !== 'cancelled' && b.status !== 'expired');
 
   const totalGross = activeBookings.reduce((acc, b) => acc + b.room_price, 0);
+  
+  // Separate Pay At Hotel vs Prepaid Online
+  const payAtHotelBookings = activeBookings.filter(b => b.payment_id?.startsWith('pay_at_hotel') || b.payment_method === 'pay_at_hotel');
+  const onlinePrepaidBookings = activeBookings.filter(b => !b.payment_id?.startsWith('pay_at_hotel') && b.payment_method !== 'pay_at_hotel');
+
+  const totalPayAtHotelGross = payAtHotelBookings.reduce((acc, b) => acc + b.room_price, 0);
+  const totalOnlineGross = onlinePrepaidBookings.reduce((acc, b) => acc + b.room_price, 0);
+
+  // Commission owed by hotel to SnapSlot for cash collected directly at hotel reception
+  const commissionOwedToSnapSlot = Math.round(totalPayAtHotelGross * PLATFORM_COMMISSION_RATE);
+
   const platformCommission = Math.round(totalGross * PLATFORM_SERVICE_RATE);
   const gatewayCharges = Math.round(totalGross * GATEWAY_FEE_RATE);
   const marketingFund = Math.round(totalGross * MARKETING_FUND_RATE);
@@ -127,16 +179,19 @@ export const HostEarnings: React.FC = () => {
             <span className="text-[10px] text-slate-500 mt-1 block">{activeBookings.length} active booking(s)</span>
           </div>
 
-          <div className="bg-[#0E1424] border border-[#1E293B] rounded-2xl p-5">
-            <span className="text-[10px] text-slate-400 uppercase font-bold tracking-wider">Total Deductions</span>
-            <div className="text-2xl font-bold text-slate-300 mt-1.5">-{formatCurrency(totalDeductions)}</div>
-            <span className="text-[10px] text-slate-500 mt-1 block">Commission + Gateway + Marketing</span>
+          <div className="bg-[#0E1424] border border-rose-500/30 bg-rose-950/10 rounded-2xl p-5">
+            <div className="flex items-center justify-between">
+              <span className="text-[10px] text-rose-300 uppercase font-bold tracking-wider">SnapSlot Commission Owed</span>
+              <span className="text-[9px] px-1.5 py-0.5 rounded bg-rose-500/20 text-rose-300 font-bold">Pay at Hotel</span>
+            </div>
+            <div className="text-2xl font-bold text-rose-400 mt-1.5">{formatCurrency(commissionOwedToSnapSlot)}</div>
+            <span className="text-[10px] text-rose-300/70 mt-1 block">{payAtHotelBookings.length} cash deliveries ({formatCurrency(totalPayAtHotelGross)} collected)</span>
           </div>
 
           <div className="bg-[#0E1424] border border-[#1E293B] rounded-2xl p-5">
-            <span className="text-[10px] text-slate-400 uppercase font-bold tracking-wider">Net Payable</span>
-            <div className="text-2xl font-bold text-emerald-400 mt-1.5">{formatCurrency(netPayable)}</div>
-            <span className="text-[10px] text-slate-500 mt-1 block">After all deductions</span>
+            <span className="text-[10px] text-slate-400 uppercase font-bold tracking-wider">Net Payable from Online</span>
+            <div className="text-2xl font-bold text-emerald-400 mt-1.5">{formatCurrency(Math.max(0, netPayable - totalPayAtHotelGross))}</div>
+            <span className="text-[10px] text-slate-500 mt-1 block">From prepaid online bookings</span>
           </div>
 
           <div className="bg-[#0E1424] border border-[#1E293B] rounded-2xl p-5">
