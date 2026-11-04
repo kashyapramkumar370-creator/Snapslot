@@ -109,17 +109,28 @@ export const authService = {
       }
     }
 
-    // Dev fallback verification: check against stored code or universal test code '123456'
+    // If running in production build without Supabase configured, strictly reject mock fallback
+    if (typeof import.meta !== 'undefined' && import.meta.env?.PROD && !isLiveSupabase) {
+      return { 
+        success: false, 
+        error: 'Authentication service not configured. Please contact the administrator to configure Supabase SMTP.' 
+      };
+    }
+
+    // Dev fallback verification (Local development only): strictly verify against session-stored code
     let stored: StoredOtp | null = null;
     try {
       const raw = sessionStorage.getItem(OTP_STORAGE_KEY);
       if (raw) stored = JSON.parse(raw);
     } catch {}
 
-    const isMatch = (stored && stored.email === cleanEmail && stored.code === cleanToken && Date.now() < stored.expiresAt) || cleanToken === '123456';
+    const isMatch = stored && stored.email === cleanEmail && stored.code === cleanToken && Date.now() < stored.expiresAt;
 
     if (!isMatch) {
-      return { success: false, error: 'Incorrect or expired OTP. Please enter the valid 6-digit code or use 123456.' };
+      return { 
+        success: false, 
+        error: 'Incorrect or expired verification code. Please enter the valid 6-digit OTP sent to your email.' 
+      };
     }
 
     // Clean up used OTP
