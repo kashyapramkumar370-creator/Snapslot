@@ -12,8 +12,7 @@
     "preview": "vite preview"
   },
   "dependencies": {
-    "@clerk/clerk-react": "^5.61.11",
-    "@supabase/supabase-js": "^2.48.1",
+    "@supabase/supabase-js": "^2.109.0",
     "@tanstack/react-query": "^5.66.0",
     "clsx": "^2.1.1",
     "date-fns": "^4.1.0",

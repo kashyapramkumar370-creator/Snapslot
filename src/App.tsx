@@ -14,6 +14,8 @@ import { MyBookings } from '@/pages/MyBookings';
 import { Profile } from '@/pages/Profile';
 import { Login } from '@/pages/Login';
 import { Register } from '@/pages/Register';
+import { AuthCallback } from '@/pages/AuthCallback';
+import { UpdatePassword } from '@/pages/UpdatePassword';
 import { Help } from '@/pages/Help';
 import { About } from '@/pages/About';
 import { Contact } from '@/pages/Contact';
@@ -32,7 +34,7 @@ import { Membership } from '@/pages/Membership';
 
 // Fast Express Check-in Scanner
 import { PartnerScanner } from '@/pages/staff/PartnerScanner';
-import { ClerkSync } from '@/components/auth/ClerkSync';
+import { SupabaseSessionSync } from '@/components/auth/SupabaseSessionSync';
 
 // Host Pages
 import { HostDashboard } from '@/pages/host/HostDashboard';
@@ -43,6 +45,9 @@ import { HostBookings, HostEarnings } from '@/pages/host/HostBookingsAndEarnings
 
 // Staff Pages
 import { StaffDashboard, StaffCheckIn } from '@/pages/staff/StaffTerminal';
+import { useAppStore } from '@/services/store';
+
+const HotelSecurityModule = React.lazy(() => import('@/security/HotelSecurityModule').then(module => ({ default: module.HotelSecurityModule })));
 
 // Admin Pages
 import { AdminDashboard } from '@/pages/admin/AdminDashboard';
@@ -57,11 +62,25 @@ const PublicLayout: React.FC<{ children: React.ReactNode }> = ({ children }) => 
   </div>
 );
 
+const DemoNotice: React.FC = () => {
+  const isDemo = useAppStore(state => Boolean(state.currentUser?.is_demo));
+  if (!isDemo) return null;
+  return (
+    <div role="status" className="sticky top-0 z-[60] bg-amber-100 px-4 py-2 text-center text-xs font-bold text-amber-900 border-b border-amber-300">
+      DEMO ACCOUNT — sample profile and local-only changes; no real booking, payment, or photo upload is created.
+    </div>
+  );
+};
+
 export const App: React.FC = () => {
   return (
     <BrowserRouter>
-      <ClerkSync />
+      <SupabaseSessionSync />
+      <DemoNotice />
       <Routes>
+        {/* Separate hotel security workspace using the shared Supabase Auth session. */}
+        <Route path="/security/*" element={<React.Suspense fallback={<main className="grid min-h-screen place-items-center bg-slate-950 text-white">Loading hotel security…</main>}><HotelSecurityModule /></React.Suspense>} />
+
         {/* Customer Public Routes */}
         <Route path="/" element={<PublicLayout><Home /></PublicLayout>} />
         <Route path="/explore" element={<PublicLayout><Search /></PublicLayout>} />
@@ -94,6 +113,8 @@ export const App: React.FC = () => {
         <Route path="/register" element={<Register />} />
         <Route path="/signup" element={<Register />} />
         <Route path="/forgot-password" element={<Login />} />
+        <Route path="/auth/callback" element={<AuthCallback />} />
+        <Route path="/update-password" element={<UpdatePassword />} />
 
         {/* Informational Pages */}
         <Route path="/help" element={<PublicLayout><Help /></PublicLayout>} />
