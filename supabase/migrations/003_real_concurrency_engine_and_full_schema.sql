@@ -13,6 +13,31 @@
 CREATE EXTENSION IF NOT EXISTS "uuid-ossp";
 CREATE EXTENSION IF NOT EXISTS "btree_gist"; -- Required for GiST multi-column exclusion constraints (UUID + TSTZRANGE)
 
+-- Migrations 001-002 created a first-generation hotel-only schema using the
+-- same names as the newer multi-venue schema below. Preserve that data under
+-- explicit legacy names before creating the authoritative UUID/range tables;
+-- CREATE TABLE IF NOT EXISTS alone would silently keep the incompatible shape
+-- and make the exclusion constraints and RLS migration fail.
+DO $$
+BEGIN
+  IF to_regclass('public.booking_holds') IS NOT NULL
+     AND NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'booking_holds' AND column_name = 'room_unit_id') THEN
+    ALTER TABLE public.booking_holds RENAME TO legacy_booking_holds;
+  END IF;
+  IF to_regclass('public.bookings') IS NOT NULL
+     AND NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'bookings' AND column_name = 'venue_id') THEN
+    ALTER TABLE public.bookings RENAME TO legacy_bookings;
+  END IF;
+  IF to_regclass('public.payments') IS NOT NULL
+     AND NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'payments' AND column_name = 'gateway_order_id') THEN
+    ALTER TABLE public.payments RENAME TO legacy_payments;
+  END IF;
+  IF to_regclass('public.refunds') IS NOT NULL
+     AND NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'refunds' AND column_name = 'refund_amount_paise') THEN
+    ALTER TABLE public.refunds RENAME TO legacy_refunds;
+  END IF;
+END $$;
+
 -- ----------------------------------------------------------------------------
 -- 1. USERS & PROFILES
 -- ----------------------------------------------------------------------------
@@ -39,6 +64,12 @@ CREATE TABLE IF NOT EXISTS profiles (
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
   updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
+
+-- Preserve 001's profile columns while supplying fields required by the
+-- normalized booking/accounting schema introduced here.
+ALTER TABLE public.profiles ADD COLUMN IF NOT EXISTS wallet_coins_balance INTEGER NOT NULL DEFAULT 0 CHECK (wallet_coins_balance >= 0);
+ALTER TABLE public.profiles ADD COLUMN IF NOT EXISTS preferred_timezone TEXT NOT NULL DEFAULT 'Asia/Kolkata';
+ALTER TABLE public.profiles ADD COLUMN IF NOT EXISTS govt_id_number_hash TEXT;
 
 CREATE TABLE IF NOT EXISTS user_roles (
   id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
