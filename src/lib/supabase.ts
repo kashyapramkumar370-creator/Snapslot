@@ -12,10 +12,7 @@ const supabaseAnonKey = metaEnv.VITE_SUPABASE_ANON_KEY || 'demo-anon-key';
 // Initialize Supabase client only if global WebSocket or browser environment exists, avoiding Node.js v20 crash
 const isBrowser = typeof window !== 'undefined';
 export const supabase = createClient(supabaseUrl, supabaseAnonKey, {
-  auth: {
-    persistSession: isBrowser,
-    experimental: { passkey: true }
-  },
+  auth: { persistSession: isBrowser },
   realtime: isBrowser ? undefined : { transport: class DummySocket {} as any }
 });
 

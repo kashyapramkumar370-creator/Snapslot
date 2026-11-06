@@ -1,112 +1,368 @@
 import React, { useState } from 'react';
-import { Link, useLocation, useNavigate, useSearchParams } from 'react-router-dom';
-import { AlertCircle, Building2, Fingerprint, Mail, PlayCircle, ShieldCheck, User } from 'lucide-react';
+import { Link, useNavigate, useSearchParams } from 'react-router-dom';
+import { 
+  Eye, EyeOff, Lock, Mail, AlertCircle, 
+  User, Building2, CheckCircle2, KeyRound, ShieldCheck, RefreshCw 
+} from 'lucide-react';
 import { useAppStore } from '@/services/store';
 import { authService } from '@/services/authService';
-import { isWebAuthnSupported } from '@/services/passkeyAuth';
-import { DEMO_CUSTOMER, DEMO_HOTEL_PARTNER } from '@/services/demoAccounts';
 import { Button } from '@/components/ui/Button';
 import { Input } from '@/components/ui/Input';
 
 export const Login: React.FC = () => {
   const navigate = useNavigate();
-  const location = useLocation();
   const [searchParams] = useSearchParams();
   const initialRole = searchParams.get('role') === 'host' ? 'host' : 'customer';
-  const { setCurrentUser } = useAppStore();
+
+  const { loginUser, setCurrentUser } = useAppStore();
+
   const [role, setRole] = useState<'customer' | 'host'>(initialRole);
-  const [email, setEmail] = useState((location.state as any)?.email || '');
+  const [authMethod, setAuthMethod] = useState<'otp' | 'password'>('otp');
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
+  const [otpCode, setOtpCode] = useState('');
+  const [otpSent, setOtpSent] = useState(false);
+  const [otpMessage, setOtpMessage] = useState<string | null>(null);
+  const [isSendingOtp, setIsSendingOtp] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [notice, setNotice] = useState<string | null>((location.state as any)?.authMessage || null);
   const [isLoading, setIsLoading] = useState(false);
-  const [isScanning, setIsScanning] = useState(false);
-  const passkeySupported = isWebAuthnSupported();
 
-  const destinationFor = (user: { role: string }) => user.role === 'admin' ? '/admin/dashboard'
-    : user.role === 'staff' ? '/staff/dashboard'
-    : user.role === 'host' ? '/host/dashboard'
-    : searchParams.get('next') === '/security/dashboard' ? '/security/dashboard'
-    : role === 'host' ? '/become-a-partner' : '/search';
-
-  const handlePasskeyLogin = async () => {
-    setError(null); setNotice(null); setIsLoading(true); setIsScanning(true);
-    const result = await authService.signInWithPasskey();
-    setIsScanning(false); setIsLoading(false);
-    if (!result.success || !result.user) { setError(result.error || 'Passkey sign-in could not be completed.'); return; }
-    setCurrentUser(result.user);
-    setNotice('Passkey verified. Opening your account…');
-    window.setTimeout(() => navigate(destinationFor(result.user!)), 450);
+  const handleRoleTabChange = (newRole: 'customer' | 'host') => {
+    setRole(newRole);
+    setError(null);
+    setOtpMessage(null);
   };
 
-  const handleEmailSetup = async (event: React.FormEvent) => {
-    event.preventDefault();
-    setError(null); setNotice(null); setIsLoading(true);
-    const result = await authService.requestPasskeyEnrollment(email, role, undefined, false);
+  const handleSendOtp = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setError(null);
+    setOtpMessage(null);
+    setIsSendingOtp(true);
+
+    const res = await authService.sendEmailOtp(email);
+    setIsSendingOtp(false);
+    if (res.success) {
+      setOtpSent(true);
+      setOtpMessage(res.message);
+    } else {
+      setError(res.error || 'Failed to send OTP.');
+    }
+  };
+
+  const handleVerifyOtp = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setError(null);
+    setIsLoading(true);
+
+    const res = await authService.verifyEmailOtp(email, otpCode, role);
     setIsLoading(false);
-    if (!result.success) { setError(result.error || 'Could not request a passkey setup link.'); return; }
-    setNotice('Supabase accepted the request. Check your inbox and spam folder for a secure setup link.');
+    if (res.success && res.user) {
+      setCurrentUser(res.user);
+      if (role === 'host') {
+        navigate('/host/dashboard');
+      } else {
+        navigate('/search');
+      }
+    } else {
+      setError(res.error || 'Invalid OTP code.');
+    }
   };
 
-  const handleDemoLogin = async (demoUser: typeof DEMO_CUSTOMER | typeof DEMO_HOTEL_PARTNER) => {
-    setError(null); setIsLoading(true);
-    try {
-      await authService.signOut();
-      setCurrentUser(demoUser);
-      navigate(demoUser.role === 'host' ? '/host/dashboard' : '/search');
-    } catch {
-      setError('Sign out of the current live account before switching to a demo profile.');
-    } finally { setIsLoading(false); }
+  const handleLogin = (e: React.FormEvent) => {
+    e.preventDefault();
+    setError(null);
+    setIsLoading(true);
+
+    setTimeout(() => {
+      const res = loginUser(email, password, role);
+      if (res.success) {
+        if (role === 'host') {
+          navigate('/host/dashboard');
+        } else {
+          navigate('/search');
+        }
+      } else {
+        setError(res.error || 'Invalid email or password. Please try again.');
+      }
+      setIsLoading(false);
+    }, 700);
   };
 
   return (
-    <main className="min-h-screen bg-[#F8FAFC] flex flex-col justify-center py-12 px-4 sm:px-6 lg:px-8">
+    <div className="min-h-screen bg-[#F8FAFC] flex flex-col justify-center py-12 px-4 sm:px-6 lg:px-8">
       <div className="sm:mx-auto sm:w-full sm:max-w-md text-center">
         <Link to="/" className="inline-flex items-center gap-3 mb-6">
           <img src="/logo.jpg" alt="SnapSlot" className="w-12 h-12 rounded-2xl object-cover ring-2 ring-slate-200 shadow-md" />
-          <span className="text-2xl font-black tracking-tight text-slate-900">SNAP<span className="text-blue-600">SLOT</span></span>
+          <span className="text-2xl font-black tracking-tight text-slate-900">
+            SNAP<span className="text-blue-600">SLOT</span>
+          </span>
         </Link>
-        <h1 className="text-2xl sm:text-3xl font-extrabold text-slate-900 tracking-tight">Sign in with your passkey</h1>
-        <p className="mt-2 text-sm text-slate-600">Use your device fingerprint, Face ID, PIN, or saved passkey.</p>
-        <p className="mt-2 text-xs text-slate-600">New to SnapSlot? <Link to={`/register?role=${role}`} className="font-bold text-blue-600 hover:underline">Create an account and add a passkey</Link></p>
+        <h2 className="text-2xl sm:text-3xl font-extrabold text-slate-900 tracking-tight">Sign in to your account</h2>
+        <p className="mt-2 text-xs text-slate-600 font-medium">
+          New to SnapSlot?{' '}
+          <Link to={`/register?role=${role}`} className="font-bold text-blue-600 hover:text-blue-700 hover:underline">
+            Create an account
+          </Link>
+        </p>
       </div>
 
-      <section className="mt-8 sm:mx-auto sm:w-full sm:max-w-md">
-        <div className="relative overflow-hidden bg-white border border-slate-200 py-7 px-6 sm:rounded-3xl sm:px-9 shadow-xl space-y-5">
-          {notice && <div role="status" aria-live="polite" className="rounded-2xl border border-emerald-200 bg-emerald-50 p-3 text-sm font-semibold text-emerald-800 animate-in fade-in">{notice}</div>}
-          {error && <div role="alert" className="flex items-center gap-2 rounded-2xl border border-rose-200 bg-rose-50 p-3 text-sm font-semibold text-rose-800 animate-in fade-in"><AlertCircle className="h-4 w-4 shrink-0" />{error}</div>}
+      <div className="mt-8 sm:mx-auto sm:w-full sm:max-w-md">
+        <div className="bg-white border border-slate-200 py-8 px-6 sm:rounded-3xl sm:px-10 shadow-xl space-y-6">
+          
+          {/* ── TWO LOGIN TABS: CUSTOMER vs LIST YOUR HOTEL ── */}
+          <div className="grid grid-cols-2 gap-1.5 p-1.5 bg-slate-100 rounded-2xl">
+            <button
+              type="button"
+              onClick={() => handleRoleTabChange('customer')}
+              className={`flex items-center justify-center gap-2 py-2.5 rounded-xl text-xs font-bold transition-all ${
+                role === 'customer'
+                  ? 'bg-white text-slate-900 shadow-sm'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              <User className="w-4 h-4 text-blue-600" />
+              <span>Customer</span>
+            </button>
 
-          {!passkeySupported && <div role="status" className="rounded-2xl border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">This browser or connection does not support passkeys. Use a current browser over HTTPS, or open localhost during development.</div>}
-
-          <div className="grid grid-cols-2 gap-1.5 rounded-2xl bg-slate-100 p-1.5">
-            <button type="button" onClick={() => setRole('customer')} className={`flex items-center justify-center gap-2 rounded-xl py-2.5 text-xs font-bold transition ${role === 'customer' ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-600'}`}><User className="h-4 w-4 text-blue-600" />Customer</button>
-            <button type="button" onClick={() => setRole('host')} className={`flex items-center justify-center gap-2 rounded-xl py-2.5 text-xs font-bold transition ${role === 'host' ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-600'}`}><Building2 className="h-4 w-4 text-blue-600" />Hotel Partner</button>
+            <button
+              type="button"
+              onClick={() => handleRoleTabChange('host')}
+              className={`flex items-center justify-center gap-2 py-2.5 rounded-xl text-xs font-bold transition-all ${
+                role === 'host'
+                  ? 'bg-white text-slate-900 shadow-sm'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              <Building2 className="w-4 h-4 text-blue-600" />
+              <span>Hotel Partner</span>
+            </button>
           </div>
 
-          <button type="button" onClick={() => void handlePasskeyLogin()} disabled={!passkeySupported || isLoading} className="group relative flex min-h-16 w-full items-center justify-center gap-3 overflow-hidden rounded-2xl bg-slate-950 px-5 py-4 font-bold text-white shadow-lg transition hover:bg-slate-800 disabled:cursor-not-allowed disabled:opacity-50">
-            {isScanning && <span className="absolute inset-0 animate-pulse bg-blue-500/15" aria-hidden="true" />}
-            <span className={`relative flex h-10 w-10 items-center justify-center rounded-full ${isScanning ? 'animate-pulse bg-blue-400/20 ring-4 ring-blue-300/20' : 'bg-white/10'}`}><Fingerprint className={`h-6 w-6 ${isScanning ? 'text-cyan-300' : 'text-white'}`} /></span>
-            <span className="relative text-left"><span className="block">{isScanning ? 'Waiting for fingerprint…' : isLoading ? 'Connecting securely…' : 'Sign in with fingerprint'}</span><span className="mt-0.5 block text-xs font-normal text-slate-300">Your device keeps your biometric private</span></span>
-          </button>
+          {/* ── AUTH METHOD TOGGLE: OTP vs PASSWORD ── */}
+          <div className="flex border border-slate-200 rounded-xl p-1 bg-slate-50 text-xs font-bold">
+            <button
+              type="button"
+              onClick={() => { setAuthMethod('otp'); setError(null); }}
+              className={`flex-1 py-1.5 rounded-lg flex items-center justify-center gap-1.5 transition-all ${
+                authMethod === 'otp'
+                  ? 'bg-white text-blue-600 shadow-xs'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              <KeyRound className="w-3.5 h-3.5" />
+              <span>Email OTP (Fast & Free)</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => { setAuthMethod('password'); setError(null); }}
+              className={`flex-1 py-1.5 rounded-lg flex items-center justify-center gap-1.5 transition-all ${
+                authMethod === 'password'
+                  ? 'bg-white text-blue-600 shadow-xs'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              <Lock className="w-3.5 h-3.5" />
+              <span>Password</span>
+            </button>
+          </div>
 
-          <div className="relative py-1"><div className="absolute inset-0 flex items-center"><span className="w-full border-t border-slate-200" /></div><div className="relative flex justify-center"><span className="bg-white px-3 text-[10px] font-bold uppercase tracking-widest text-slate-400">First time or new device?</span></div></div>
+          {error && (
+            <div className="p-4 bg-rose-50 border border-rose-200 rounded-2xl text-rose-800 text-xs font-bold flex items-center gap-2 animate-in fade-in">
+              <AlertCircle className="w-4 h-4 shrink-0 text-rose-600" />
+              <span>{error}</span>
+            </div>
+          )}
 
-          <form onSubmit={handleEmailSetup} className="space-y-3">
-            <label className="block text-xs font-bold uppercase text-slate-700">Email for a one-time passkey setup link</label>
-            <Input type="email" required autoComplete="email" value={email} onChange={event => setEmail(event.target.value)} placeholder="name@example.com" icon={<Mail className="h-4 w-4" />} />
-            <Button type="submit" variant="secondary" size="lg" className="w-full font-bold" isLoading={isLoading} disabled={!email.trim()}>Email secure setup link</Button>
-            <p className="text-center text-[11px] leading-5 text-slate-500">After confirming your email, you’ll register a passkey once. Returning sign-in uses the passkey prompt.</p>
-          </form>
+          {otpMessage && (
+            <div className="p-4 bg-emerald-50 border border-emerald-200 rounded-2xl text-emerald-800 text-xs font-semibold flex items-center gap-2 animate-in fade-in">
+              <CheckCircle2 className="w-4 h-4 shrink-0 text-emerald-600" />
+              <span>{otpMessage}</span>
+            </div>
+          )}
 
-          <div className="border-t border-slate-100 pt-4 text-center space-y-2">
-            <span className="block text-[11px] font-bold uppercase tracking-wider text-slate-400">Use as a demo user</span>
+          {/* ── METHOD 1: EMAIL OTP FLOW ── */}
+          {authMethod === 'otp' ? (
+            !otpSent ? (
+              <form onSubmit={handleSendOtp} className="space-y-4">
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 uppercase mb-1">
+                    Your Registered Email
+                  </label>
+                  <Input
+                    type="email"
+                    required
+                    value={email}
+                    onChange={(e) => setEmail(e.target.value)}
+                    placeholder={role === 'customer' ? 'name@example.com' : 'partner@hotel.com'}
+                    icon={<Mail className="w-4 h-4" />}
+                  />
+                  <p className="mt-1.5 text-[11px] text-slate-500">
+                    A 6-digit one-time verification passcode will be sent directly to your email inbox.
+                  </p>
+                </div>
+
+                <Button 
+                  type="submit" 
+                  variant="primary" 
+                  size="lg" 
+                  className="w-full font-bold shadow-md" 
+                  isLoading={isSendingOtp}
+                >
+                  Send 6-Digit OTP
+                </Button>
+              </form>
+            ) : (
+              <form onSubmit={handleVerifyOtp} className="space-y-4 animate-in fade-in">
+                <div>
+                  <div className="flex items-center justify-between mb-1">
+                    <label className="text-xs font-bold text-slate-700 uppercase">
+                      Enter 6-Digit Code
+                    </label>
+                    <button
+                      type="button"
+                      onClick={() => setOtpSent(false)}
+                      className="text-xs font-semibold text-blue-600 hover:underline"
+                    >
+                      Change Email
+                    </button>
+                  </div>
+                  <Input
+                    type="text"
+                    required
+                    maxLength={6}
+                    value={otpCode}
+                    onChange={(e) => setOtpCode(e.target.value.replace(/\D/g, ''))}
+                    placeholder="123456"
+                    className="text-center font-mono text-lg tracking-widest font-bold"
+                    icon={<ShieldCheck className="w-4 h-4" />}
+                  />
+                </div>
+
+                <Button 
+                  type="submit" 
+                  variant="primary" 
+                  size="lg" 
+                  className="w-full font-bold shadow-md" 
+                  isLoading={isLoading}
+                >
+                  Verify Code & Sign In
+                </Button>
+
+                <div className="text-center pt-2">
+                  <button
+                    type="button"
+                    onClick={handleSendOtp}
+                    disabled={isSendingOtp}
+                    className="text-xs font-semibold text-slate-500 hover:text-slate-800 flex items-center justify-center gap-1.5 mx-auto"
+                  >
+                    <RefreshCw className={`w-3.5 h-3.5 ${isSendingOtp ? 'animate-spin' : ''}`} />
+                    <span>Resend Code</span>
+                  </button>
+                </div>
+              </form>
+            )
+          ) : (
+            /* ── METHOD 2: TRADITIONAL PASSWORD FLOW ── */
+            <form onSubmit={handleLogin} className="space-y-4">
+              <div>
+                <label className="block text-xs font-bold text-slate-700 uppercase mb-1">
+                  {role === 'customer' ? 'Customer Email' : 'Hotel Partner Email'}
+                </label>
+                <Input
+                  type="email"
+                  required
+                  value={email}
+                  onChange={(e) => setEmail(e.target.value)}
+                  placeholder={role === 'customer' ? 'customer@example.com' : 'partner@hotel.com'}
+                  icon={<Mail className="w-4 h-4" />}
+                />
+              </div>
+
+              <div>
+                <div className="flex items-center justify-between mb-1">
+                  <label className="text-xs font-bold text-slate-700 uppercase">
+                    Password
+                  </label>
+                  <a href="#forgot" onClick={(e) => { e.preventDefault(); alert('Password reset link sent to ' + email); }} className="text-xs font-semibold text-blue-600 hover:underline">
+                    Forgot password?
+                  </a>
+                </div>
+                <div className="relative">
+                  <Input
+                    type={showPassword ? 'text' : 'password'}
+                    required
+                    value={password}
+                    onChange={(e) => setPassword(e.target.value)}
+                    placeholder="••••••••"
+                    icon={<Lock className="w-4 h-4" />}
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowPassword(!showPassword)}
+                    className="absolute right-3 top-2.5 text-slate-400 hover:text-slate-700"
+                  >
+                    {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                  </button>
+                </div>
+              </div>
+
+              <div className="flex items-center justify-between text-xs font-medium text-slate-600">
+                <label className="flex items-center gap-2 cursor-pointer">
+                  <input type="checkbox" defaultChecked className="rounded border-slate-300 text-blue-600 focus:ring-blue-500" />
+                  <span>Keep me signed in</span>
+                </label>
+              </div>
+
+              <Button type="submit" variant="primary" size="lg" className="w-full font-bold shadow-md" isLoading={isLoading}>
+                Sign In as {role === 'customer' ? 'Customer' : 'Hotel Partner'}
+              </Button>
+            </form>
+          )}
+
+          {/* Quick Demo Autofill Notice */}
+          <div className="pt-4 border-t border-slate-100 text-center space-y-2">
+            <span className="text-[11px] font-bold uppercase tracking-wider text-slate-400 block">
+              Quick Test Credentials
+            </span>
             <div className="flex flex-col gap-1.5 text-xs">
-              <button type="button" disabled={isLoading} onClick={() => void handleDemoLogin(DEMO_CUSTOMER)} className="flex items-center justify-between rounded-xl border border-slate-200 bg-slate-50 p-2.5 text-left font-medium hover:bg-slate-100 disabled:opacity-50"><span><span className="block font-bold text-slate-900">Customer demo</span><span className="text-[11px] text-slate-500">Explore search, profile, and customer pages</span></span><PlayCircle className="h-4 w-4 text-blue-600" /></button>
-              <button type="button" disabled={isLoading} onClick={() => void handleDemoLogin(DEMO_HOTEL_PARTNER)} className="flex items-center justify-between rounded-xl border border-slate-200 bg-slate-50 p-2.5 text-left font-medium hover:bg-slate-100 disabled:opacity-50"><span><span className="block font-bold text-slate-900">Hotel partner demo</span><span className="text-[11px] text-slate-500">Explore sample property and partner dashboard</span></span><PlayCircle className="h-4 w-4 text-emerald-600" /></button>
+              <button
+                type="button"
+                onClick={() => {
+                  setRole('customer');
+                  setEmail('aditya.verma@gmail.com');
+                  setPassword('password123');
+                  setAuthMethod('password');
+                }}
+                className="p-2.5 bg-slate-50 hover:bg-slate-100 border border-slate-200 rounded-xl text-left flex items-center justify-between font-medium"
+              >
+                <div>
+                  <span className="font-bold text-slate-900 block">Customer: Aditya Verma</span>
+                  <span className="text-[11px] text-slate-500">aditya.verma@gmail.com</span>
+                </div>
+                <span className="text-xs font-bold text-blue-600">Autofill</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  setRole('host');
+                  setEmail('rajesh.heritage@gmail.com');
+                  setPassword('password123');
+                  setAuthMethod('password');
+                }}
+                className="p-2.5 bg-slate-50 hover:bg-slate-100 border border-slate-200 rounded-xl text-left flex items-center justify-between font-medium"
+              >
+                <div>
+                  <span className="font-bold text-slate-900 block">Hotel Partner: Rajesh Khanna</span>
+                  <span className="text-[11px] text-slate-500">rajesh.heritage@gmail.com</span>
+                </div>
+                <span className="text-xs font-bold text-emerald-600">Autofill</span>
+              </button>
             </div>
           </div>
-          <p className="flex items-start gap-2 text-[10px] leading-4 text-slate-400"><ShieldCheck className="h-4 w-4 shrink-0 text-emerald-600" />Supabase Auth verifies passkeys. SnapSlot never receives or stores your fingerprint.</p>
         </div>
-      </section>
-    </main>
+      </div>
+    </div>
   );
 };
