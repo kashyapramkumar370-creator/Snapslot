@@ -18,6 +18,7 @@ export const HotelDetails: React.FC = () => {
   const { hotels, rooms, bookings, currentUser, searchFilters, createBookingHold } = useAppStore();
 
   const hotel = hotels.find(h => h.id === id);
+  const isPg = hotel?.property_type === 'pg' || hotel?.id.startsWith('pg-');
   const hotelRooms = rooms.filter(r => r.hotel_id === id && r.is_active);
   const safeImages = hotel?.images && hotel.images.length > 0 
     ? hotel.images 
@@ -30,6 +31,7 @@ export const HotelDetails: React.FC = () => {
   );
 
   const [selectedDuration, setSelectedDuration] = useState<BookingDuration>(searchFilters.duration || 4);
+  const [selectedMonths, setSelectedMonths] = useState<number>(1);
   const [checkInDate, setCheckInDate] = useState(searchFilters.date || new Date().toISOString().split('T')[0]);
   const [checkInTime, setCheckInTime] = useState(searchFilters.time || '12:00');
   const [activeImageIdx, setActiveImageIdx] = useState(0);
@@ -96,9 +98,15 @@ export const HotelDetails: React.FC = () => {
           <div>
             <div className="flex items-center gap-2 mb-2">
               <Badge variant="blue">{hotel.area}</Badge>
-              <span className="text-xs text-emerald-700 font-bold flex items-center gap-1 bg-emerald-50 px-2 py-0.5 rounded-full border border-emerald-200">
-                <Shield className="w-3.5 h-3.5" /> Verified Hourly Partner
-              </span>
+              {isPg ? (
+                <span className="text-xs text-indigo-700 font-bold flex items-center gap-1 bg-indigo-50 px-2.5 py-0.5 rounded-full border border-indigo-200">
+                  🏠 Verified Student PG & Co-Living (Monthly)
+                </span>
+              ) : (
+                <span className="text-xs text-emerald-700 font-bold flex items-center gap-1 bg-emerald-50 px-2 py-0.5 rounded-full border border-emerald-200">
+                  <Shield className="w-3.5 h-3.5" /> Verified Hourly Partner
+                </span>
+              )}
             </div>
             <h1 className="text-3xl sm:text-4xl font-extrabold text-slate-900 mb-2">{hotel.name}</h1>
             {hasConfirmedBooking ? (
@@ -202,24 +210,29 @@ export const HotelDetails: React.FC = () => {
               />
             )}
 
-            {/* Rooms */}
+            {/* Rooms or PG Accommodations */}
             <section className="space-y-6">
               <div>
-                <h2 className="text-2xl font-bold text-slate-900">Available Room Types</h2>
+                <h2 className="text-2xl font-bold text-slate-900">
+                  {isPg ? 'Available PG Accommodations & Sharing' : 'Available Room Types'}
+                </h2>
                 <p className="text-xs text-slate-500 mt-1 font-medium">
-                  Select your room. Inventory is verified in real-time before slot reservation.
+                  {isPg 
+                    ? 'Select your monthly accommodation. Rent includes 300 Mbps Wi-Fi, electricity backup & daily housekeeping.' 
+                    : 'Select your room. Inventory is verified in real-time before slot reservation.'}
                 </p>
               </div>
 
               {hotelRooms.length === 0 ? (
                 <div className="p-8 text-center bg-white border border-slate-200 rounded-2xl text-slate-500 text-sm">
-                  No rooms currently active for this property.
+                  {isPg ? 'No PG accommodations currently listed.' : 'No rooms currently active for this property.'}
                 </div>
               ) : (
                 hotelRooms.map(room => {
                   const rateKey = `hours_${selectedDuration}` as keyof typeof room.hourly_rates;
                   const currentRate = room.hourly_rates[rateKey] || 999;
                   const checkoutCalc = calculateCheckoutTime(checkInTime, selectedDuration);
+                  const pgRent = room.monthly_rate || hotel.monthly_rate || 6500;
 
                   return (
                     <div 
@@ -244,46 +257,74 @@ export const HotelDetails: React.FC = () => {
                           </div>
 
                           <div className="flex flex-wrap gap-2 text-xs text-slate-500 mb-4 font-medium">
-                            <span>Max {room.capacity} Guests</span>
+                            <span>Max {room.capacity} {room.capacity === 1 ? 'Resident' : 'Residents'}</span>
                             <span>•</span>
-                            <span>En-suite Bathroom</span>
+                            <span>Attached Bathroom</span>
                             <span>•</span>
-                            <span>Dedicated Work Desk</span>
+                            <span>Study Table & Chair</span>
                           </div>
 
-                          {/* Rate matrix */}
-                          <div className="grid grid-cols-4 gap-2 mb-4 bg-slate-50 p-2 rounded-2xl border border-slate-100">
-                            {([2, 4, 6, 12] as const).map(d => {
-                              const slotPrice = room.hourly_rates[`hours_${d}`] || Math.round((currentRate / selectedDuration) * d);
-                              return (
-                                <button
-                                  key={d}
-                                  onClick={() => setSelectedDuration(d)}
-                                  className={`text-center py-2 px-2 rounded-xl text-xs font-bold transition-all ${
-                                    selectedDuration === d 
-                                      ? 'bg-blue-600 text-white shadow-sm' 
-                                      : 'text-slate-600 hover:bg-slate-200'
-                                  }`}
-                                >
-                                  <div>{d}h</div>
-                                  <div className="text-[10px] opacity-80 mt-0.5">
-                                    ₹{slotPrice}
-                                  </div>
-                                </button>
-                              );
-                            })}
-                          </div>
+                          {/* Rate matrix: Only for hourly hotels, NOT for monthly PGs */}
+                          {!isPg && (
+                            <div className="grid grid-cols-4 gap-2 mb-4 bg-slate-50 p-2 rounded-2xl border border-slate-100">
+                              {([2, 4, 6, 12] as const).map(d => {
+                                const slotPrice = room.hourly_rates[`hours_${d}`] || Math.round((currentRate / selectedDuration) * d);
+                                return (
+                                  <button
+                                    key={d}
+                                    onClick={() => setSelectedDuration(d)}
+                                    className={`text-center py-2 px-2 rounded-xl text-xs font-bold transition-all ${
+                                      selectedDuration === d 
+                                        ? 'bg-blue-600 text-white shadow-sm' 
+                                        : 'text-slate-600 hover:bg-slate-200'
+                                    }`}
+                                  >
+                                    <div>{d}h</div>
+                                    <div className="text-[10px] opacity-80 mt-0.5">
+                                      ₹{slotPrice}
+                                    </div>
+                                  </button>
+                                );
+                              })}
+                            </div>
+                          )}
+
+                          {isPg && (
+                            <div className="p-3 bg-indigo-50/60 rounded-xl border border-indigo-100 mb-4 text-xs space-y-1">
+                              <div className="text-indigo-900 font-bold flex items-center gap-1.5">
+                                <span>📋 Fixed Monthly Charge:</span>
+                                <span>{formatCurrency(pgRent)} / month</span>
+                              </div>
+                              <p className="text-indigo-700 text-[11px]">
+                                Includes purified RO water, 300 Mbps Wi-Fi, electricity backup & CCTV security.
+                              </p>
+                            </div>
+                          )}
                         </div>
 
                         <div className="pt-4 border-t border-slate-100 flex items-center justify-between gap-4">
                           <div>
-                            <div className="text-xs text-slate-500 font-medium">
-                              Total for {selectedDuration} Hours ({checkInTime} to {checkoutCalc})
-                            </div>
-                            <div className="text-xl font-extrabold text-slate-900">
-                              {formatCurrency(currentRate)}
-                              <span className="text-xs font-normal text-slate-500 ml-1">+ taxes</span>
-                            </div>
+                            {isPg ? (
+                              <>
+                                <div className="text-xs text-slate-500 font-medium">
+                                  Monthly Stay Rate
+                                </div>
+                                <div className="text-xl font-extrabold text-slate-900">
+                                  {formatCurrency(pgRent)}
+                                  <span className="text-xs font-normal text-slate-500 ml-1">/ month</span>
+                                </div>
+                              </>
+                            ) : (
+                              <>
+                                <div className="text-xs text-slate-500 font-medium">
+                                  Total for {selectedDuration} Hours ({checkInTime} to {checkoutCalc})
+                                </div>
+                                <div className="text-xl font-extrabold text-slate-900">
+                                  {formatCurrency(currentRate)}
+                                  <span className="text-xs font-normal text-slate-500 ml-1">+ taxes</span>
+                                </div>
+                              </>
+                            )}
                           </div>
 
                           <Button
@@ -291,7 +332,7 @@ export const HotelDetails: React.FC = () => {
                             onClick={() => handleBookRoom(room.id)}
                             className="px-6 shadow-sm"
                           >
-                            Select & Hold
+                            {isPg ? 'Reserve PG Bed' : 'Select & Hold'}
                           </Button>
                         </div>
                       </div>
@@ -302,15 +343,17 @@ export const HotelDetails: React.FC = () => {
             </section>
           </div>
 
-          {/* Right Column: Slot Selection Sidebar */}
+          {/* Right Column: Slot Selection or Monthly Tenure Sidebar */}
           <div className="lg:col-span-1">
             <div className="bg-white border border-slate-200 rounded-3xl p-6 sticky top-28 space-y-6 shadow-sm">
-              <h3 className="font-bold text-slate-900 text-base">Your Reservation Slot</h3>
+              <h3 className="font-bold text-slate-900 text-base">
+                {isPg ? 'Monthly PG Admission' : 'Your Reservation Slot'}
+              </h3>
 
               <div className="space-y-4">
                 <div>
                   <label className="block text-xs font-bold uppercase text-slate-600 mb-1">
-                    Check-in Date
+                    {isPg ? 'Move-in Start Date' : 'Check-in Date'}
                   </label>
                   <input
                     type="date"
@@ -321,58 +364,108 @@ export const HotelDetails: React.FC = () => {
                   />
                 </div>
 
-                <div>
-                  <label className="block text-xs font-bold uppercase text-slate-600 mb-1">
-                    Slot Start Time
-                  </label>
-                  <input
-                    type="time"
-                    value={checkInTime}
-                    onChange={(e) => setCheckInTime(e.target.value)}
-                    className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-sm text-slate-900 font-medium"
-                  />
-                </div>
-
-                <div>
-                  <label className="block text-xs font-bold uppercase text-slate-600 mb-1.5">
-                    Stay Duration
-                  </label>
-                  <div className="grid grid-cols-4 gap-1.5">
-                    {([1, 2, 3, 4, 6, 12, 24] as const).map(d => (
-                      <button
-                        key={d}
-                        onClick={() => setSelectedDuration(d)}
-                        className={`py-2 px-1 rounded-xl text-xs font-bold border text-center transition-all ${
-                          selectedDuration === d
-                            ? 'bg-blue-600 border-blue-600 text-white shadow-sm scale-[1.02]'
-                            : 'bg-white border-slate-200 text-slate-700 hover:border-slate-300 hover:bg-slate-50'
-                        }`}
-                      >
-                        {d === 24 ? '24h Full' : `${d}h`}
-                      </button>
-                    ))}
+                {!isPg && (
+                  <div>
+                    <label className="block text-xs font-bold uppercase text-slate-600 mb-1">
+                      Slot Start Time
+                    </label>
+                    <input
+                      type="time"
+                      value={checkInTime}
+                      onChange={(e) => setCheckInTime(e.target.value)}
+                      className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-sm text-slate-900 font-medium"
+                    />
                   </div>
-                </div>
+                )}
+
+                {isPg ? (
+                  <div>
+                    <label className="block text-xs font-bold uppercase text-slate-600 mb-1.5">
+                      Stay Tenure (Months)
+                    </label>
+                    <div className="grid grid-cols-4 gap-1.5">
+                      {[1, 3, 6, 11].map(m => (
+                        <button
+                          key={m}
+                          onClick={() => setSelectedMonths(m)}
+                          className={`py-2 px-1 rounded-xl text-xs font-bold border text-center transition-all ${
+                            selectedMonths === m
+                              ? 'bg-blue-600 border-blue-600 text-white shadow-sm scale-[1.02]'
+                              : 'bg-white border-slate-200 text-slate-700 hover:border-slate-300 hover:bg-slate-50'
+                          }`}
+                        >
+                          {m} {m === 1 ? 'Month' : 'Mos'}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                ) : (
+                  <div>
+                    <label className="block text-xs font-bold uppercase text-slate-600 mb-1.5">
+                      Stay Duration
+                    </label>
+                    <div className="grid grid-cols-4 gap-1.5">
+                      {([1, 2, 3, 4, 6, 12, 24] as const).map(d => (
+                        <button
+                          key={d}
+                          onClick={() => setSelectedDuration(d)}
+                          className={`py-2 px-1 rounded-xl text-xs font-bold border text-center transition-all ${
+                            selectedDuration === d
+                              ? 'bg-blue-600 border-blue-600 text-white shadow-sm scale-[1.02]'
+                              : 'bg-white border-slate-200 text-slate-700 hover:border-slate-300 hover:bg-slate-50'
+                          }`}
+                        >
+                          {d === 24 ? '24h Full' : `${d}h`}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                )}
 
                 <div className="p-4 bg-slate-50 rounded-2xl text-xs space-y-1.5 border border-slate-100">
-                  <div className="flex justify-between text-slate-500 font-medium">
-                    <span>Check-in:</span>
-                    <span className="text-slate-900 font-bold">{checkInDate} at {checkInTime}</span>
-                  </div>
-                  <div className="flex justify-between text-slate-500 font-medium">
-                    <span>Check-out:</span>
-                    <span className="text-slate-900 font-bold">
-                      {checkInDate} at {calculateCheckoutTime(checkInTime, selectedDuration)}
-                    </span>
-                  </div>
-                  <div className="flex justify-between text-slate-500 pt-1 border-t border-slate-200 font-medium">
-                    <span>Total Duration:</span>
-                    <span className="text-blue-600 font-black">{selectedDuration} Hours</span>
-                  </div>
+                  {isPg ? (
+                    <>
+                      <div className="flex justify-between text-slate-500 font-medium">
+                        <span>Move-in Date:</span>
+                        <span className="text-slate-900 font-bold">{checkInDate}</span>
+                      </div>
+                      <div className="flex justify-between text-slate-500 font-medium">
+                        <span>Tenure Duration:</span>
+                        <span className="text-slate-900 font-bold">{selectedMonths} Month(s)</span>
+                      </div>
+                      <div className="flex justify-between text-slate-500 font-medium">
+                        <span>Deposit:</span>
+                        <span className="text-emerald-700 font-bold">₹2,000 (Refundable)</span>
+                      </div>
+                      <div className="flex justify-between text-slate-500 pt-1 border-t border-slate-200 font-medium">
+                        <span>Billing Cycle:</span>
+                        <span className="text-blue-600 font-black">Monthly</span>
+                      </div>
+                    </>
+                  ) : (
+                    <>
+                      <div className="flex justify-between text-slate-500 font-medium">
+                        <span>Check-in:</span>
+                        <span className="text-slate-900 font-bold">{checkInDate} at {checkInTime}</span>
+                      </div>
+                      <div className="flex justify-between text-slate-500 font-medium">
+                        <span>Check-out:</span>
+                        <span className="text-slate-900 font-bold">
+                          {checkInDate} at {calculateCheckoutTime(checkInTime, selectedDuration)}
+                        </span>
+                      </div>
+                      <div className="flex justify-between text-slate-500 pt-1 border-t border-slate-200 font-medium">
+                        <span>Total Duration:</span>
+                        <span className="text-blue-600 font-black">{selectedDuration} Hours</span>
+                      </div>
+                    </>
+                  )}
                 </div>
 
                 <p className="text-[11px] text-slate-500 leading-relaxed text-center font-medium">
-                  Select any room on the left to lock your 10-minute hold and proceed to checkout.
+                  {isPg 
+                    ? 'Select your sharing option on the left to confirm your bed and schedule a visit.' 
+                    : 'Select any room on the left to lock your 10-minute hold and proceed to checkout.'}
                 </p>
               </div>
             </div>

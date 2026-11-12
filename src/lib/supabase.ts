@@ -193,6 +193,7 @@ export const INITIAL_HOTELS: Hotel[] = [
     host_id: 'usr-host-003',
     property_type: 'pg',
     name: 'Scholar Elite PG & Student Co-Living',
+    monthly_rate: 6500,
     tagline: 'Quiet, hygienic study stay in Kapoorthala & Aliganj coaching hub',
     description: 'Premier student PG and hourly study accommodation designed for UPSC, NEET, and JEE candidates. Features high-speed fiber internet, ergonomic study desks, mess dining, power backup, and single or shared rooms.',
     address: 'B-12 Sector C, Near Kapoorthala Crossing, Aliganj',
@@ -225,6 +226,7 @@ export const INITIAL_HOTELS: Hotel[] = [
     host_id: 'usr-host-002',
     property_type: 'pg',
     name: 'Vibhuti Executive PG & Co-Living Suites',
+    monthly_rate: 8500,
     tagline: 'Modern corporate co-living near TCS, High Court & Vibhuti Khand',
     description: 'Fully furnished, tech-enabled PG stay for IT professionals, consultants, and remote workers. Daily housekeeping, high-speed Wi-Fi, laundry facilities, cafeteria, and private AC rooms.',
     address: 'Plot C-18, Vibhuti Khand, Near TCS Awadh Campus, Gomti Nagar',
@@ -257,6 +259,7 @@ export const INITIAL_HOTELS: Hotel[] = [
     host_id: 'usr-host-001',
     property_type: 'pg',
     name: 'Hazratganj Heritage PG & Transit Rooms',
+    monthly_rate: 5999,
     tagline: 'Centrally located safe stay for exams, job interviews & transit',
     description: 'Safe, gated accommodation in central Hazratganj. Perfect for interview candidates and exam travellers wanting a sound-proof room for 4 to 24 hours.',
     address: '14 Park Road, Behind Hazratganj Metro Station',
@@ -437,6 +440,7 @@ export const INITIAL_ROOMS: Room[] = [
     hotel_id: 'pg-lko-001',
     name: 'Single Study Pod Room (AC)',
     room_type: 'Single PG Room',
+    monthly_rate: 6500,
     capacity: 1,
     bed_type: 'Single Bed',
     images: [
@@ -461,6 +465,7 @@ export const INITIAL_ROOMS: Room[] = [
     hotel_id: 'pg-lko-002',
     name: 'Executive Studio PG Suite',
     room_type: 'Executive Studio',
+    monthly_rate: 8500,
     capacity: 2,
     bed_type: 'Queen Bed',
     images: [
@@ -485,6 +490,7 @@ export const INITIAL_ROOMS: Room[] = [
     hotel_id: 'pg-lko-003',
     name: 'Standard Private Transit Room',
     room_type: 'Standard Single',
+    monthly_rate: 5999,
     capacity: 1,
     bed_type: 'Single Bed',
     images: [

@@ -143,6 +143,12 @@ export const Search: React.FC = () => {
         if (activeQuickFilters.has('pay_at_hotel') && !h.pay_at_hotel_available) return false;
 
         // Price-based quick filters & max price
+        if (selectedCategory === 'pg') {
+          const pgPrice = h.monthly_rate || 6500;
+          if (pgPrice > maxPrice * 3) return false;
+          return true;
+        }
+
         const hotelRooms = rooms.filter(r => r.hotel_id === h.id && r.is_active);
         const rateKey = `hours_${selectedDuration}` as keyof (typeof hotelRooms)[0]['hourly_rates'];
         const lowestRate = hotelRooms.length > 0 
@@ -156,6 +162,15 @@ export const Search: React.FC = () => {
         return true;
       })
       .sort((a, b) => {
+        if (selectedCategory === 'pg') {
+          const aPrice = a.monthly_rate || 6500;
+          const bPrice = b.monthly_rate || 6500;
+          if (sortBy === 'price_asc') return aPrice - bPrice;
+          if (sortBy === 'price_desc') return bPrice - aPrice;
+          if (sortBy === 'rating') return b.rating - a.rating;
+          return b.review_count - a.review_count;
+        }
+
         const aRooms = rooms.filter(r => r.hotel_id === a.id);
         const bRooms = rooms.filter(r => r.hotel_id === b.id);
         const rateKey = `hours_${selectedDuration}` as keyof (typeof aRooms)[0]['hourly_rates'];
@@ -247,7 +262,11 @@ export const Search: React.FC = () => {
               </span>
             </h1>
             <p className="text-xs text-slate-500 mt-1 font-medium">
-              Showing stays for <span className="text-blue-600 font-bold">{selectedDuration} Hours</span> slot
+              {selectedCategory === 'pg' ? (
+                <span>Showing verified student PGs & co-living with <strong className="text-blue-600">monthly charges</strong></span>
+              ) : (
+                <span>Showing stays for <span className="text-blue-600 font-bold">{selectedDuration} Hours</span> slot</span>
+              )}
             </p>
           </div>
 
@@ -338,30 +357,32 @@ export const Search: React.FC = () => {
                 </div>
               </div>
 
-              {/* Duration Filter */}
-              <div>
-                <label className="block text-[10px] font-bold uppercase tracking-widest text-slate-500 mb-2">
-                  Duration Slot
-                </label>
-                <div className="grid grid-cols-3 gap-1.5">
-                  {[1, 2, 3, 4, 6, 12, 24].map(dur => (
-                    <button
-                      key={dur}
-                      onClick={() => {
-                        setSelectedDuration(dur);
-                        setSearchFilters({ duration: dur as any });
-                      }}
-                      className={`px-2 py-2 rounded-xl text-xs font-bold text-center transition-colors border ${
-                        selectedDuration === dur
-                          ? 'bg-slate-900 border-slate-900 text-white shadow-xs'
-                          : 'bg-white border-slate-200 text-slate-700 hover:border-slate-300'
-                      }`}
-                    >
-                      {dur === 24 ? '24h' : `${dur}h`}
-                    </button>
-                  ))}
+              {/* Duration Filter - for hourly stays only */}
+              {selectedCategory !== 'pg' && (
+                <div>
+                  <label className="block text-[10px] font-bold uppercase tracking-widest text-slate-500 mb-2">
+                    Duration Slot
+                  </label>
+                  <div className="grid grid-cols-3 gap-1.5">
+                    {[1, 2, 3, 4, 6, 12, 24].map(dur => (
+                      <button
+                        key={dur}
+                        onClick={() => {
+                          setSelectedDuration(dur);
+                          setSearchFilters({ duration: dur as any });
+                        }}
+                        className={`px-2 py-2 rounded-xl text-xs font-bold text-center transition-colors border ${
+                          selectedDuration === dur
+                            ? 'bg-slate-900 border-slate-900 text-white shadow-xs'
+                            : 'bg-white border-slate-200 text-slate-700 hover:border-slate-300'
+                        }`}
+                      >
+                        {dur === 24 ? '24h' : `${dur}h`}
+                      </button>
+                    ))}
+                  </div>
                 </div>
-              </div>
+              )}
 
               {/* Max Price Slider */}
               <div>

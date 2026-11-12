@@ -38,6 +38,7 @@ export interface Hotel {
   status: HotelStatus;
   images: string[];
   amenities: string[];
+  monthly_rate?: number; // Dedicated monthly charge for PG & Co-Living
   check_in_instructions?: string;
   hotel_policies?: string[];
   rules?: string[];
@@ -78,6 +79,7 @@ export interface Room {
   total_inventory: number;
   description?: string;
   is_active: boolean;
+  monthly_rate?: number; // Monthly rental rate for PG accommodations
   extra_guest_charge?: number; // Supplementary fee per guest beyond standard base (default: ₹300)
   created_at: string;
 }

@@ -89,50 +89,36 @@ export const GamingDiscovery: React.FC = () => {
 
               <div className="p-6 flex-1 flex flex-col justify-between space-y-4">
                 <div>
-                  <div className="flex items-center justify-between gap-2 mb-1">
+                  <div className="flex items-center justify-between gap-2 mb-1.5">
                     <h3 className="text-xl font-bold font-serif text-slate-900 group-hover:text-blue-600 transition-colors">
                       {venue.name}
                     </h3>
-                    <div className="flex items-center gap-1 text-xs font-bold text-slate-900">
-                      <Star className="w-4 h-4 fill-amber-400 text-amber-400" />
+                    <div className="flex items-center gap-1 text-xs font-bold text-slate-900 bg-amber-50 px-2 py-0.5 rounded-md border border-amber-200 shrink-0">
+                      <Star className="w-3.5 h-3.5 fill-amber-400 text-amber-400" />
                       <span>{venue.rating}</span>
-                      <span className="text-slate-400 font-normal">({venue.review_count})</span>
+                      <span className="text-slate-500 font-normal">({venue.review_count})</span>
                     </div>
                   </div>
 
-                  <p className="text-xs text-slate-500 flex items-center gap-1 font-medium mb-3">
+                  <p className="text-xs text-slate-500 flex items-center gap-1 font-medium mb-2">
                     <MapPin className="w-3.5 h-3.5 text-blue-600 shrink-0" />
-                    {venue.address}, {venue.area} · {venue.opening_hours}
+                    {venue.area}, {venue.city} · {venue.opening_hours}
                   </p>
-
-                  <p className="text-xs text-slate-600 line-clamp-2 leading-relaxed">
-                    {venue.description}
-                  </p>
-                </div>
-
-                {/* Stations preview */}
-                <div className="space-y-1.5 pt-2 border-t border-slate-100">
-                  <span className="text-[10px] font-bold uppercase tracking-wider text-slate-500 block">Available Rigs & Consoles:</span>
-                  <div className="grid grid-cols-2 gap-2 text-xs">
-                    {venue.stations.map(stn => (
-                      <div key={stn.id} className="p-2 bg-slate-50 rounded-xl border border-slate-200 flex items-center justify-between">
-                        <span className="font-bold truncate text-slate-800">{stn.name}</span>
-                        <span className="font-mono text-blue-600 font-bold shrink-0">{formatCurrency(stn.hourlyRate)}/h</span>
-                      </div>
-                    ))}
-                  </div>
                 </div>
 
                 {/* Footer Action */}
-                <div className="pt-4 flex items-center justify-between border-t border-slate-100">
-                  <div className="text-xs text-slate-600">
-                    <span>Hardware Ready: </span>
-                    <span className="font-bold text-indigo-600">{venue.stations.length} battle stations</span>
+                <div className="pt-3 flex items-center justify-between border-t border-slate-100">
+                  <div>
+                    <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400 block">Hourly Rate</span>
+                    <div className="text-lg font-black text-slate-900">
+                      {formatCurrency(venue.stations[0]?.hourlyRate || 99)}
+                      <span className="text-xs font-normal text-slate-500"> / hour</span>
+                    </div>
                   </div>
 
                   <Link to={`/gaming/${venue.id}`}>
-                    <button className="px-4 py-2.5 bg-slate-900 hover:bg-blue-600 text-white text-xs font-bold rounded-xl flex items-center gap-1.5 transition-all shadow-xs">
-                      <span>Select Hardware & Book</span>
+                    <button className="px-4 py-2 bg-slate-900 hover:bg-blue-600 text-white text-xs font-bold rounded-xl flex items-center gap-1.5 transition-all shadow-xs group-hover:translate-x-0.5">
+                      <span>View & Book</span>
                       <ChevronRight className="w-4 h-4" />
                     </button>
                   </Link>
