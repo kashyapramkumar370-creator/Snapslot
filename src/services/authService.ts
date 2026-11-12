@@ -70,26 +70,15 @@ export const authService = {
 
         if (error) {
           console.error('Supabase signInWithOtp error:', error);
-          const isSmtpIssue = error.status === 500 || error.message.includes('FetchError') || error.message.includes('500');
-          if (isSmtpIssue) {
-            // Attempt real OTP via Resend if API key present
-            try {
-              const { ResendEmailClient } = await import('@/backend/modules/email/resendClient');
-              const client = ResendEmailClient.getInstance();
-              const otp = Math.floor(100000 + Math.random() * 900000).toString();
-              const otpData = { email: cleanEmail, code: otp, expiresAt: Date.now() + 5 * 60 * 1000 };
-              sessionStorage.setItem(OTP_STORAGE_KEY, JSON.stringify(otpData));
-              await client.sendOtpEmail(cleanEmail, otp, cleanEmail.split('@')[0]);
-              return { success: true, message: `A 6-digit OTP has been sent via Resend email to ${cleanEmail}.` };
-            } catch (fallbackErr) {
-              console.error('Resend fallback failed:', fallbackErr);
-              const errorMsg = 'Supabase SMTP error (Status 500). Please disable custom SMTP in Supabase Dashboard.';
-              return { success: false, error: errorMsg, message: '' };
-            }
-          } else {
-            const errorMsg = error.message || 'Failed to dispatch verification email.';
-            return { success: false, error: errorMsg, message: '' };
+          if (error.status === 429 || error.message?.toLowerCase().includes('rate') || error.message?.toLowerCase().includes('limit')) {
+            return {
+              success: false,
+              error: 'Rate Limit: Supabase free tier par 1 ghante mein 3-4 emails ki limit poori ho gayi hai. Kripya thodi der baad try karein.',
+              message: ''
+            };
           }
+          const errorMsg = error.message || 'Failed to dispatch verification email.';
+          return { success: false, error: errorMsg, message: '' };
         }
 
         return {

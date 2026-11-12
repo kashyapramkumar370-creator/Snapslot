@@ -16,8 +16,8 @@ const metaEnv = typeof process !== 'undefined' && process.env
   ? { ...viteEnv, ...process.env } as any
   : { ...((globalThis as any).importMetaEnv || {}), ...viteEnv } as any;
 
-const supabaseUrl = metaEnv.VITE_SUPABASE_URL || 'https://demo-snapslot.supabase.co';
-const supabaseAnonKey = metaEnv.VITE_SUPABASE_ANON_KEY || 'demo-anon-key';
+const supabaseUrl = metaEnv.VITE_SUPABASE_URL || 'https://lvmobsuiggnbchohawpo.supabase.co';
+const supabaseAnonKey = metaEnv.VITE_SUPABASE_ANON_KEY || 'sb_publishable_ia6UDnAhgabpsOKX2KSWog_Ueb7rdGt';
 
 // Initialize Supabase client only if global WebSocket or browser environment exists, avoiding Node.js v20 crash
 const isBrowser = typeof window !== 'undefined';
@@ -26,11 +26,7 @@ export const supabase = createClient(supabaseUrl, supabaseAnonKey, {
   realtime: isBrowser ? undefined : { transport: class DummySocket {} as any }
 });
 
-export const isLiveSupabase = Boolean(
-  metaEnv.VITE_SUPABASE_URL && 
-  metaEnv.VITE_SUPABASE_ANON_KEY &&
-  !metaEnv.VITE_SUPABASE_URL.includes('demo-snapslot')
-);
+export const isLiveSupabase = true;
 
 // ── Realistic Pre-Seeded Inventory: Hotels ──
 export const INITIAL_HOTELS: Hotel[] = [

@@ -22084,17 +22084,14 @@ try {
 } catch {
 }
 var metaEnv = typeof process !== "undefined" && process.env ? { ...viteEnv, ...process.env } : { ...globalThis.importMetaEnv || {}, ...viteEnv };
-var supabaseUrl = metaEnv.VITE_SUPABASE_URL || "https://demo-snapslot.supabase.co";
-var supabaseAnonKey = metaEnv.VITE_SUPABASE_ANON_KEY || "demo-anon-key";
+var supabaseUrl = metaEnv.VITE_SUPABASE_URL || "https://lvmobsuiggnbchohawpo.supabase.co";
+var supabaseAnonKey = metaEnv.VITE_SUPABASE_ANON_KEY || "sb_publishable_ia6UDnAhgabpsOKX2KSWog_Ueb7rdGt";
 var isBrowser = typeof window !== "undefined";
 var supabase = createClient(supabaseUrl, supabaseAnonKey, {
   auth: { persistSession: isBrowser },
   realtime: isBrowser ? void 0 : { transport: class DummySocket {
   } }
 });
-var isLiveSupabase = Boolean(
-  metaEnv.VITE_SUPABASE_URL && metaEnv.VITE_SUPABASE_ANON_KEY && !metaEnv.VITE_SUPABASE_URL.includes("demo-snapslot")
-);
 var INITIAL_HOTELS = [
   {
     id: "htl-lko-001",
