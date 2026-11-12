@@ -1,9 +1,9 @@
 import React, { useState } from 'react';
-import { Link, useLocation } from 'react-router-dom';
+import { Link, Navigate, useLocation } from 'react-router-dom';
 import { 
   Building2, CreditCard, LayoutDashboard, BedDouble, 
   CalendarCheck, ChevronLeft, ChevronRight, Menu, X, ArrowLeft,
-  Users, QrCode 
+  Users, QrCode, Activity 
 } from 'lucide-react';
 import { useAppStore } from '@/services/store';
 
@@ -40,6 +40,13 @@ export const DashboardLayout: React.FC<DashboardLayoutProps> = ({ children, role
   ];
 
   const links = role === 'admin' ? adminLinks : role === 'staff' ? staffLinks : hostLinks;
+  const hasRequiredRole = Boolean(currentUser && (currentUser.role === 'admin' || currentUser.role === role));
+  if (!hasRequiredRole) {
+    if (role === 'admin') {
+      return <Navigate to="/snapslot-master-hq" replace />;
+    }
+    return <Navigate to="/login" replace state={{ from: location.pathname }} />;
+  }
 
   const roleTitle = role === 'admin' ? 'Admin Portal' : role === 'staff' ? 'Staff Operations' : 'Hotel Partner';
   const roleBadge = role === 'admin' ? 'System Administrator' : role === 'staff' ? 'Front Desk Staff' : (currentUser?.role === 'host' ? 'Verified Partner' : 'Demo Partner View');

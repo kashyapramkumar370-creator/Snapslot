@@ -2,17 +2,16 @@ import React, { useState, useRef, useEffect } from 'react';
 import { Link, useNavigate, useLocation } from 'react-router-dom';
 import { 
   Menu, X, ChevronDown, User, Building2, 
-  Coins, LogOut, Bed, CalendarCheck 
+  Coins, LogOut, Bed, CalendarCheck, Shield, Home as HomeIcon 
 } from 'lucide-react';
-import { useClerk } from '@clerk/clerk-react';
 import { useAppStore } from '@/services/store';
 import { SnapSlotLogo } from '@/components/common/SnapSlotLogo';
+import { isLiveSupabase, supabase } from '@/lib/supabase';
 
 export const Navbar: React.FC = () => {
   const navigate = useNavigate();
   const location = useLocation();
   const { currentUser, logout } = useAppStore();
-  const clerk = useClerk();
   const [isMenuOpen, setIsMenuOpen] = useState(false);
   const [isUserDropdownOpen, setIsUserDropdownOpen] = useState(false);
   const dropdownRef = useRef<HTMLDivElement>(null);
@@ -33,11 +32,14 @@ export const Navbar: React.FC = () => {
   }, [isUserDropdownOpen]);
 
   const handleLogout = async () => {
-    try {
-      if (clerk && clerk.signOut) {
-        await clerk.signOut();
+    if (isLiveSupabase) {
+      try {
+        const { error } = await supabase.auth.signOut();
+        if (error) console.error('Supabase sign out failed:', error.message);
+      } catch (error) {
+        console.error('Supabase sign out failed:', error);
       }
-    } catch {}
+    }
     logout();
     setIsUserDropdownOpen(false);
     setIsMenuOpen(false);
@@ -46,7 +48,8 @@ export const Navbar: React.FC = () => {
 
   // Clean navigation: Study and Gaming options are positioned below on the page for booking
   const navLinks = [
-    { label: 'Hourly Stays', to: '/search', icon: Bed },
+    { label: 'Hourly Hotels', to: '/search?category=stays', icon: Bed },
+    { label: 'PG & Co-Living', to: '/search?category=pg', icon: HomeIcon },
   ];
 
   return (
@@ -97,6 +100,16 @@ export const Navbar: React.FC = () => {
             {currentUser ? (
               /* LOGGED IN USER */
               <div className="flex items-center gap-3">
+                {currentUser.role === 'host' && (
+                  <Link 
+                    to="/host/dashboard"
+                    className="flex items-center gap-1.5 px-3 py-1.5 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-bold shadow-xs transition-colors"
+                  >
+                    <Building2 className="w-3.5 h-3.5" />
+                    <span>Partner Dashboard</span>
+                  </Link>
+                )}
+
                 {currentUser.role === 'customer' && (
                   <Link 
                     to="/profile"
@@ -129,12 +142,38 @@ export const Navbar: React.FC = () => {
                       <div className="px-3 py-2 border-b border-slate-100">
                         <p className="text-xs font-extrabold text-slate-900 truncate">{currentUser.full_name}</p>
                         <p className="text-[11px] text-slate-500 truncate">{currentUser.email}</p>
-                        <span className="inline-block mt-1 px-2 py-0.5 rounded text-[9px] font-bold uppercase tracking-wider bg-blue-50 text-blue-700 border border-blue-200">
-                          {currentUser.role === 'customer' ? 'Customer Account' : 'Partner Account'}
+                        <span className={`inline-block mt-1 px-2 py-0.5 rounded text-[9px] font-bold uppercase tracking-wider border ${
+                          currentUser.role === 'admin' 
+                            ? 'bg-violet-50 text-violet-700 border-violet-200' 
+                            : (currentUser.role === 'host' ? 'bg-blue-50 text-blue-700 border-blue-200' : 'bg-slate-50 text-slate-700 border-slate-200')
+                        }`}>
+                          {currentUser.role === 'admin' ? 'Super Admin' : (currentUser.role === 'host' ? 'Hotel Partner' : 'Customer Account')}
                         </span>
                       </div>
 
                       <div className="py-1">
+                        {currentUser.role === 'admin' && (
+                          <Link
+                            to="/admin"
+                            onClick={() => setIsUserDropdownOpen(false)}
+                            className="flex items-center gap-2.5 px-3 py-2 text-xs font-bold text-violet-700 bg-violet-50/70 rounded-xl hover:bg-violet-100 transition-colors mb-1"
+                          >
+                            <Shield className="w-4 h-4 text-violet-600" />
+                            <span>👑 Admin Control Center</span>
+                          </Link>
+                        )}
+
+                        {currentUser.role === 'host' && (
+                          <Link
+                            to="/host/dashboard"
+                            onClick={() => setIsUserDropdownOpen(false)}
+                            className="flex items-center gap-2.5 px-3 py-2 text-xs font-bold text-blue-700 bg-blue-50/70 rounded-xl hover:bg-blue-100 transition-colors mb-1"
+                          >
+                            <Building2 className="w-4 h-4 text-blue-600" />
+                            <span>Partner Dashboard</span>
+                          </Link>
+                        )}
+
                         <Link
                           to="/profile"
                           onClick={() => setIsUserDropdownOpen(false)}

@@ -11,13 +11,33 @@ import { apiRouter, ApiRequest } from './api/router';
 
 const PORT = Number(process.env.PORT || 4000);
 const HOST = process.env.HOST || '0.0.0.0';
+const MAX_BODY_BYTES = 1024 * 1024;
+
+function assertProductionConfiguration() {
+  if (process.env.NODE_ENV !== 'production') return;
+  const required = ['SUPABASE_URL', 'SUPABASE_SECRET_KEY', 'VITE_SUPABASE_ANON_KEY', 'CORS_ALLOWED_ORIGINS', 'RAZORPAY_KEY_ID', 'RAZORPAY_KEY_SECRET', 'RAZORPAY_WEBHOOK_SECRET'];
+  const missing = required.filter(key => !process.env[key]?.trim());
+  if (missing.length) throw new Error(`Production backend configuration is incomplete: ${missing.join(', ')}`);
+}
 
 export function startServer(port = PORT, host = HOST) {
+  assertProductionConfiguration();
   const server = createServer(async (req: IncomingMessage, res: ServerResponse) => {
-    // 1. Set Universal CORS Headers
-    res.setHeader('Access-Control-Allow-Origin', '*');
+    const configuredOrigins = process.env.CORS_ALLOWED_ORIGINS?.split(',').map(value => value.trim()).filter(Boolean) || [];
+    const defaultOrigins = ['http://localhost:5173', 'http://127.0.0.1:5173', 'https://realsnapslotlive.vercel.app', 'https://realsnapslot.vercel.app', 'https://snapslotcom.vercel.app'];
+    const allowedOrigins = [...configuredOrigins, ...defaultOrigins];
+    const requestOrigin = req.headers.origin;
+    const isOriginAllowed = requestOrigin && (allowedOrigins.includes(requestOrigin) || requestOrigin.endsWith('.vercel.app'));
+    if (isOriginAllowed) {
+      res.setHeader('Access-Control-Allow-Origin', requestOrigin);
+      res.setHeader('Vary', 'Origin');
+    } else if (requestOrigin) {
+      res.writeHead(403, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ success: false, error: { code: 'ORIGIN_NOT_ALLOWED', message: 'Origin is not allowed.' } }));
+      return;
+    }
     res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PATCH, PUT, DELETE, OPTIONS');
-    res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization, X-Requested-With, X-Razorpay-Signature');
+    res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization, X-Requested-With, X-Razorpay-Signature, X-Razorpay-Event-Id');
     res.setHeader('Access-Control-Max-Age', '86400');
 
     // 2. Handle Preflight
@@ -38,17 +58,30 @@ export function startServer(port = PORT, host = HOST) {
 
     // 4. Ingest Request Body
     const chunks: Buffer[] = [];
+    let bodyBytes = 0;
+    let bodyTooLarge = false;
     req.on('data', chunk => chunks.push(chunk));
+    req.on('data', (chunk: Buffer) => {
+      bodyBytes += chunk.length;
+      if (bodyBytes > MAX_BODY_BYTES) {
+        bodyTooLarge = true;
+        chunks.length = 0;
+        res.writeHead(413, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ success: false, error: { code: 'BODY_TOO_LARGE', message: 'Request body exceeds 1 MB.' } }));
+        req.destroy();
+      }
+    });
 
     req.on('end', async () => {
+      if (bodyTooLarge) return;
       let body: any = null;
       const rawBuffer = Buffer.concat(chunks);
+      const rawBody = rawBuffer.toString('utf-8');
       if (rawBuffer.length > 0) {
-        const rawString = rawBuffer.toString('utf-8');
         try {
-          body = JSON.parse(rawString);
+          body = JSON.parse(rawBody);
         } catch {
-          body = rawString; // fallback to raw string for webhook HMAC validation
+          body = rawBody;
         }
       }
 
@@ -65,6 +98,7 @@ export function startServer(port = PORT, host = HOST) {
         pathname,
         query,
         body,
+        rawBody,
         headers
       };
 

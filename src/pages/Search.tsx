@@ -26,7 +26,11 @@ export const Search: React.FC = () => {
   const { hotels, rooms, searchFilters, setSearchFilters } = useAppStore();
 
   const areaParam = searchParams.get('area') || searchParams.get('location') || '';
+  const categoryParam = searchParams.get('category');
 
+  const [selectedCategory, setSelectedCategory] = useState<'all' | 'stays' | 'pg'>(
+    categoryParam === 'pg' ? 'pg' : (categoryParam === 'stays' ? 'stays' : 'all')
+  );
   const [selectedArea, setSelectedArea] = useState<string>(areaParam || 'all');
   const [selectedDuration, setSelectedDuration] = useState<number>(searchFilters.duration || 4);
   const [maxPrice, setMaxPrice] = useState<number>(5000);
@@ -37,12 +41,21 @@ export const Search: React.FC = () => {
   const [sortBy, setSortBy] = useState<'recommended' | 'price_asc' | 'price_desc' | 'rating'>('recommended');
   const [isMobileFilterOpen, setIsMobileFilterOpen] = useState(false);
 
-  // Sync state when URL params change
+  // Sync state when URL params change.
+  // City-wide links use ?location=Lucknow — treat that as all areas in Lucknow, not a missing locality.
   useEffect(() => {
     const loc = searchParams.get('area') || searchParams.get('location');
     if (loc) {
-      setSelectedArea(loc);
+      const normalized = loc.trim().toLowerCase();
+      if (normalized === 'lucknow' || normalized === 'all lucknow' || normalized === 'all') {
+        setSelectedArea('all');
+      } else {
+        setSelectedArea(loc);
+      }
     }
+    const cat = searchParams.get('category');
+    if (cat === 'pg') setSelectedCategory('pg');
+    else if (cat === 'stays') setSelectedCategory('stays');
   }, [searchParams]);
 
   const areas = ['all', 'Hazratganj', 'Charbagh', 'Gomti Nagar', 'Alambagh', 'Aliganj'];
@@ -91,6 +104,10 @@ export const Search: React.FC = () => {
     return hotels
       .filter(h => h.status === 'approved')
       .filter(h => {
+        // Category filter (Hotels vs PG)
+        if (selectedCategory === 'pg' && h.property_type !== 'pg') return false;
+        if (selectedCategory === 'stays' && h.property_type === 'pg') return false;
+
         // Area filter
         if (selectedArea !== 'all' && selectedArea.toLowerCase() !== 'lucknow') {
           const matchArea = h.area.toLowerCase() === selectedArea.toLowerCase();
@@ -199,11 +216,32 @@ export const Search: React.FC = () => {
           </div>
         </div>
 
+        {/* Category Switcher: All vs Hotels vs PG & Hostels */}
+        <div className="flex items-center gap-2 mb-6 overflow-x-auto pb-1">
+          {[
+            { id: 'all', label: 'All Stays & PG' },
+            { id: 'stays', label: '🏨 Hourly Hotels' },
+            { id: 'pg', label: '🏠 PG & Co-Living' }
+          ].map(cat => (
+            <button
+              key={cat.id}
+              onClick={() => setSelectedCategory(cat.id as any)}
+              className={`px-4 py-2 rounded-xl text-xs font-bold transition-all ${
+                selectedCategory === cat.id
+                  ? 'bg-blue-600 text-white shadow-sm'
+                  : 'bg-white border border-slate-200 text-slate-700 hover:border-slate-300'
+              }`}
+            >
+              {cat.label}
+            </button>
+          ))}
+        </div>
+
         {/* Results Header */}
         <div className="flex flex-col sm:flex-row sm:items-center justify-between pb-5 mb-6 border-b border-slate-200 gap-3">
           <div>
             <h1 className="text-xl md:text-2xl font-extrabold text-slate-900 flex items-center gap-2 flex-wrap font-serif">
-              <span>Hourly Stays in Lucknow</span>
+              <span>{selectedCategory === 'pg' ? 'PG & Co-Living in Lucknow' : 'Hourly Stays in Lucknow'}</span>
               <span className="text-sm font-semibold text-slate-500 font-sans">
                 ({filteredHotels.length} {filteredHotels.length === 1 ? 'property' : 'properties'})
               </span>

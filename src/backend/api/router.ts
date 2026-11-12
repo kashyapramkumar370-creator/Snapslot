@@ -7,17 +7,20 @@
  */
 
 import { ConcurrencyReservationEngine } from '@/backend/engine/concurrencyReservationEngine';
+import { db } from '@/backend/db';
 import { PricingModule } from '@/backend/modules/pricing';
 import { InventoryModule } from '@/backend/modules/inventory';
 import { GeolocationSearchService } from '@/backend/modules/search/geolocationSearch';
-import { RazorpayAdapter } from '@/backend/modules/payment/paymentAdapter';
 import { operationalService } from '@/backend/operations/operationalResolutionService';
 import { cancellationModule } from '@/backend/modules/cancellation';
 import { StructuredLogger } from '@/backend/monitoring/structuredLogger';
 import { INITIAL_HOTELS, INITIAL_ROOMS, INITIAL_PROFILES, INITIAL_STUDY_SPACES, INITIAL_GAMING_VENUES } from '@/lib/supabase';
 import { Booking, BookingHold, Hotel, Room, Profile, BookingDuration } from '@/types';
-import { createHmac, randomBytes } from 'crypto';
+import { createHmac, randomBytes, timingSafeEqual } from 'crypto';
 import { sharedRepo as repo } from '@/services/repo/sharedRepo';
+import { freeAiService } from '@/backend/modules/ai/freeAiService';
+import { resendEmailClient } from '@/backend/modules/email/resendClient';
+import { notificationModule } from '@/backend/modules/notification';
 
 export interface ApiRequest {
   method: string;
@@ -25,6 +28,7 @@ export interface ApiRequest {
   pathname: string;
   query: Record<string, string>;
   body: any;
+  rawBody?: string;
   headers: Record<string, string>;
 }
 
@@ -43,7 +47,7 @@ export interface ApiResponse {
   };
 }
 
-export { repo };
+export { repo, freeAiService, resendEmailClient, notificationModule };
 
 export class ApiRouter {
   private engine = ConcurrencyReservationEngine.getInstance();
@@ -55,15 +59,69 @@ export class ApiRouter {
   /**
    * Helper to parse authorization token from headers
    */
-  private authenticate(req: ApiRequest): Profile | null {
+  private isProductionRuntime(): boolean {
+    return process.env.NODE_ENV === 'production' || process.env.CONTEXT === 'production' || process.env.VERCEL === '1';
+  }
+
+  private async authenticate(req: ApiRequest): Promise<Profile | null> {
     const authHeader = req.headers['authorization'] || req.headers['Authorization'];
     if (!authHeader) return null;
     const token = authHeader.replace(/^Bearer\s+/i, '').trim();
     if (!token) return null;
 
-    // Resolve user from token
-    const user = repo.profiles.find(p => p.id === token || `token_${p.id}` === token || p.email.toLowerCase() === token.toLowerCase());
-    return user || null;
+    // Clearly marked sample identities are accepted only by non-production demo runtimes.
+    if (token.startsWith('demo-token-')) {
+      if (this.isProductionRuntime()) return null;
+      const userId = token.slice('demo-token-'.length);
+      return repo.profiles.find(p => p.id === userId && p.is_demo === true) || null;
+    }
+
+    const url = process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL;
+    const apiKey = process.env.VITE_SUPABASE_ANON_KEY;
+    if (!url || !apiKey) return null;
+
+    try {
+      const response = await fetch(`${url.replace(/\/$/, '')}/auth/v1/user`, {
+        headers: { apikey: apiKey, Authorization: `Bearer ${token}` }
+      });
+      if (!response.ok) return null;
+      const authUser = await response.json();
+      const trustedRoles = await db.getUserRoles(authUser.id);
+      const role: Profile['role'] = trustedRoles.includes('admin') ? 'admin'
+        : trustedRoles.includes('partner_staff') ? 'staff'
+        : trustedRoles.includes('partner_host') ? 'host'
+        : 'customer';
+      return {
+        id: authUser.id,
+        email: authUser.email || '',
+        full_name: authUser.user_metadata?.full_name || authUser.email?.split('@')[0] || 'User',
+        phone: authUser.phone || '',
+        role,
+        city: authUser.user_metadata?.city || 'Lucknow',
+        wallet_balance: 0,
+        created_at: authUser.created_at || new Date().toISOString()
+      };
+    } catch {
+      return null;
+    }
+  }
+
+  private async canAccessVenue(user: Profile, venueId: string, allowStaff = true): Promise<boolean> {
+    if (user.role === 'admin') return true;
+    if (this.isProductionRuntime()) return db.canUserAccessVenue(user.id, venueId, allowStaff);
+    const hotel = repo.hotels.find(h => h.id === venueId);
+    if (user.role === 'host' && hotel?.host_id === user.id) return true;
+    return allowStaff && user.role === 'staff' && repo.staffAssignments.some(
+      assignment => assignment.userId === user.id && assignment.venueId === venueId && assignment.active
+    );
+  }
+
+  private isCheckInTimeEligible(booking: Booking): boolean {
+    const start = Date.parse(`${booking.check_in_date}T${booking.check_in_time}:00+05:30`);
+    if (!Number.isFinite(start)) return false;
+    const now = Date.now();
+    const end = start + booking.duration_hours * 60 * 60 * 1000;
+    return now >= start - 60 * 60 * 1000 && now <= end;
   }
 
   /**
@@ -75,38 +133,53 @@ export class ApiRouter {
 
     try {
       // ── SYSTEM ENDPOINTS ──
+      // /api/health = liveness (process up). Degraded DB still returns 200 so CDN/probes stay green.
+      // /api/ready = readiness for durable booking/payment traffic.
       if (method === 'GET' && path === '/api/health') {
+        const database = await db.healthCheck();
         return {
           status: 200,
           body: {
             success: true,
             data: {
-              status: 'healthy',
+              status: database.status === 'healthy' ? 'healthy' : 'degraded',
               version: '1.0.0',
               uptime: process.uptime(),
               timestamp: new Date().toISOString(),
-              database: 'PostgreSQL 16 (Connected)',
-              concurrencyEngine: 'Active (GiST Exclusion Ready)'
+              database: { provider: 'Supabase Postgres', ...database },
+              concurrencyEngine: 'In-memory fallback; database reservation RPCs are not connected',
+              catalog: { hotels: repo.hotels.length, rooms: repo.rooms.length }
             },
-            message: 'SnapSlot Engine Operational'
+            ...(database.status === 'healthy'
+              ? {}
+              : { message: 'API process is live; Supabase server credentials are missing or the database is unreachable.' })
           }
         };
       }
 
       if (method === 'GET' && path === '/api/ready') {
+        const database = await db.healthCheck();
+        const paymentConfigured = Boolean(process.env.RAZORPAY_KEY_ID && process.env.RAZORPAY_KEY_SECRET && process.env.RAZORPAY_WEBHOOK_SECRET);
+        const bookingTransactionsReady = false;
+        const durableWebhookInboxReady = false;
+        const checks = {
+          database: database.status,
+          databasePool: database.status === 'healthy' ? 'ready' : 'degraded',
+          bookingTransactions: bookingTransactionsReady ? 'ready' : 'not_configured',
+          paymentGateway: paymentConfigured ? 'credentials_present' : 'not_configured',
+          durableWebhookInbox: durableWebhookInboxReady ? 'ready' : 'not_configured',
+          deploymentAdapter: process.env.VERCEL ? 'vercel_function' : 'node_server'
+        };
+        const ready = database.status === 'healthy' && paymentConfigured && bookingTransactionsReady && durableWebhookInboxReady;
         return {
-          status: 200,
+          status: ready ? 200 : 503,
           body: {
-            success: true,
+            success: ready,
             data: {
-              status: 'ready',
-              checks: {
-                databasePool: 'ok',
-                storageService: 'ok',
-                paymentGateway: 'ok',
-                trafficProtection: 'ok'
-              }
-            }
+              status: ready ? 'ready' : 'not_ready',
+              checks
+            },
+            ...(ready ? {} : { error: { code: 'SERVICE_NOT_READY', message: 'One or more required production services are not configured or are not backed by durable transactions.' } })
           }
         };
       }
@@ -125,8 +198,7 @@ export class ApiRouter {
               },
               servers: [{ url: '/api/v1' }],
               paths: {
-                '/auth/login': { post: { summary: 'Authenticate user with email and password' } },
-                '/auth/register': { post: { summary: 'Register a new customer or partner account' } },
+                '/auth/me': { get: { summary: 'Return the user associated with the Supabase Auth session' } },
                 '/search': { get: { summary: 'Search hotels, study hubs, and gaming lounges' } },
                 '/bookings/holds': { post: { summary: 'Acquire atomic 7-minute hold on room unit' } },
                 '/bookings': { post: { summary: 'Confirm reservation with server-side price verification' } },
@@ -137,80 +209,78 @@ export class ApiRouter {
         };
       }
 
-      // ── AUTHENTICATION MODULE (/api/v1/auth) ──
-      if (method === 'POST' && path === '/api/v1/auth/register') {
-        const { email, password, full_name, phone, role = 'customer' } = req.body || {};
-        if (!email || !phone) {
-          return { status: 400, body: { success: false, error: { code: 'INVALID_INPUT', message: 'Email and phone are required.' } } };
-        }
-
-        const existing = repo.profiles.find(p => p.email.toLowerCase() === email.trim().toLowerCase());
-        if (existing) {
-          return { status: 409, body: { success: false, error: { code: 'USER_EXISTS', message: 'An account with this email already exists.' } } };
-        }
-
-        const newProfile: Profile = {
-          id: 'usr-' + Math.random().toString(36).substring(2, 9),
-          email: email.trim().toLowerCase(),
-          full_name: full_name || email.split('@')[0],
-          phone: phone.trim(),
-          role: role as Profile['role'],
-          city: 'Lucknow',
-          wallet_balance: role === 'customer' ? 100 : 0,
-          created_at: new Date().toISOString()
-        };
-
-        repo.profiles.push(newProfile);
-
-        return {
-          status: 201,
-          body: {
-            success: true,
-            data: {
-              user: newProfile,
-              token: `token_${newProfile.id}`
-            },
-            message: 'Registration successful.'
-          }
-        };
-      }
-
-      if (method === 'POST' && path === '/api/v1/auth/login') {
-        const { email, role = 'customer' } = req.body || {};
-        if (!email) {
-          return { status: 400, body: { success: false, error: { code: 'INVALID_INPUT', message: 'Email is required.' } } };
-        }
-
-        let user = repo.profiles.find(p => p.email.toLowerCase() === email.trim().toLowerCase());
-        if (!user) {
-          user = {
-            id: 'usr-' + Math.random().toString(36).substring(2, 9),
-            email: email.trim().toLowerCase(),
-            full_name: email.split('@')[0],
-            phone: '+91 98765 00000',
-            role: role as Profile['role'],
-            city: 'Lucknow',
-            wallet_balance: role === 'customer' ? 100 : 0,
-            created_at: new Date().toISOString()
+      if (method === 'POST' && path === '/api/v1/auth/send-otp') {
+        const { email, code, name } = req.body || {};
+        if (!email || !code) {
+          return {
+            status: 400,
+            body: { success: false, error: { code: 'INVALID_INPUT', message: 'Email and code are required' } }
           };
-          repo.profiles.push(user);
         }
+        try {
+          const dispatch = await resendEmailClient.sendOtpEmail(email, code, name || 'Guest');
+          return {
+            status: 200,
+            body: {
+              success: true,
+              data: {
+                dispatched: dispatch.success,
+                provider: dispatch.provider,
+                simulated: dispatch.simulated
+              },
+              message: `OTP dispatched to ${email}`
+            }
+          };
+        } catch (err: any) {
+          return {
+            status: 200,
+            body: {
+              success: true,
+              data: { dispatched: false, error: err?.message },
+              message: `OTP logged for ${email}`
+            }
+          };
+        }
+      }
 
+      // Production: allow public catalog reads, but keep mutating / privileged
+      // demo handlers closed until PostgreSQL transactions are wired in.
+      const productionRuntime = this.isProductionRuntime();
+      if (method === 'POST' && /^\/api\/v1\/auth\/(login|register)$/.test(path)) {
         return {
-          status: 200,
+          status: 410,
           body: {
-            success: true,
-            data: {
-              user,
-              token: `token_${user.id}`
-            },
-            message: 'Login successful.'
+            success: false,
+            error: {
+              code: 'AUTH_PROVIDER_REQUIRED',
+              message: 'Use Supabase Auth for passwordless email verification and passkey authentication.'
+            }
+          }
+        };
+      }
+      const isPublicCatalogRead =
+        method === 'GET' &&
+        (/^\/api\/v1\/properties(\/[a-zA-Z0-9_-]+)?$/.test(path) ||
+          path === '/api/v1/cities' ||
+          path === '/api/v1/categories' ||
+          path === '/api/v1/search');
+      const blockedDurableMutations = /^\/api\/v1\/(bookings(\/|$)|securepass(\/|$)|payments(\/|$)|partners(\/|$)|admin(\/|$)|system\/state$)/;
+      if (productionRuntime && !isPublicCatalogRead && blockedDurableMutations.test(path)) {
+        return {
+          status: 503,
+          body: {
+            success: false,
+            error: {
+              code: 'DURABLE_BACKEND_NOT_READY',
+              message: 'This operation is disabled until its database-backed transaction and authorization are configured.'
+            }
           }
         };
       }
 
+      // Authentication is owned by Supabase Auth; this API only resolves its verified session.
       if (method === 'GET' && path === '/api/v1/auth/me') {
-        const user = this.authenticate(req);
+        const user = await this.authenticate(req);
         if (!user) {
           return { status: 401, body: { success: false, error: { code: 'UNAUTHORIZED', message: 'Authentication required.' } } };
         }
@@ -247,10 +317,46 @@ export class ApiRouter {
         };
       }
 
+      // ── FREE AI CONCIERGE (GEMINI + GROQ + LOCAL FALLBACK) ──
+      if (method === 'POST' && path === '/api/v1/ai/concierge') {
+        const prompt = req.body?.prompt;
+        if (!prompt || typeof prompt !== 'string' || !prompt.trim()) {
+          return {
+            status: 400,
+            body: {
+              success: false,
+              error: { code: 'INVALID_INPUT', message: 'A prompt string is required.' }
+            }
+          };
+        }
+        const result = await freeAiService.generateText(prompt.trim(), {
+          systemPrompt: 'You are SNAPSlot AI, a helpful virtual concierge for SNAPSlot hourly micro-stays, PG co-living, study spaces, and gaming lounges in India. Keep answers concise, polite, and accurate.',
+          temperature: 0.3
+        });
+        return {
+          status: 200,
+          body: {
+            success: true,
+            data: result
+          }
+        };
+      }
+
+      if (method === 'GET' && path === '/api/v1/ai/stats') {
+        return {
+          status: 200,
+          body: {
+            success: true,
+            data: freeAiService.getStats()
+          }
+        };
+      }
+
       if (method === 'GET' && path === '/api/v1/properties') {
-        const { city, area, status = 'approved' } = req.query;
-        let list = repo.hotels;
-        if (status) list = list.filter(h => h.status === status);
+        const { city, area } = req.query;
+        // This endpoint is public in production. Never let a caller select pending,
+        // rejected, or suspended listings with a status query parameter.
+        let list = repo.hotels.filter(h => h.status === 'approved');
         if (city) list = list.filter(h => h.city.toLowerCase() === city.toLowerCase());
         if (area && area !== 'all') list = list.filter(h => h.area.toLowerCase() === area.toLowerCase());
 
@@ -260,11 +366,75 @@ export class ApiRouter {
       if (method === 'GET' && path.match(/^\/api\/v1\/properties\/[a-zA-Z0-9_-]+$/)) {
         const propId = path.split('/').pop()!;
         const hotel = repo.hotels.find(h => h.id === propId);
-        if (!hotel) {
+        if (!hotel || hotel.status !== 'approved') {
           return { status: 404, body: { success: false, error: { code: 'NOT_FOUND', message: 'Property not found.' } } };
         }
         const rooms = repo.rooms.filter(r => r.hotel_id === propId && r.is_active);
         return { status: 200, body: { success: true, data: { property: hotel, rooms } } };
+      }
+
+      if (method === 'GET' && path === '/api/v1/search') {
+        const { city, area, duration, q, lat, lng, radiusKm } = req.query;
+        const durationHours = Number(duration) || 4;
+        let list = repo.hotels.filter(h => h.status === 'approved');
+
+        if (city) {
+          list = list.filter(h => h.city.toLowerCase() === city.toLowerCase());
+        }
+
+        const areaFilter = (area || '').trim();
+        if (areaFilter && areaFilter.toLowerCase() !== 'all' && areaFilter.toLowerCase() !== 'lucknow') {
+          list = list.filter(h =>
+            h.area.toLowerCase() === areaFilter.toLowerCase() ||
+            h.city.toLowerCase() === areaFilter.toLowerCase()
+          );
+        }
+
+        if (q?.trim()) {
+          const query = q.trim().toLowerCase();
+          list = list.filter(h =>
+            h.name.toLowerCase().includes(query) ||
+            h.area.toLowerCase().includes(query) ||
+            h.address.toLowerCase().includes(query)
+          );
+        }
+
+        if (lat && lng) {
+          const geoResults = this.geoSearch.searchNearby(
+            { latitude: Number(lat), longitude: Number(lng) },
+            list,
+            Number(radiusKm) || 25
+          );
+          return {
+            status: 200,
+            body: {
+              success: true,
+              data: geoResults.map(result => {
+                const rooms = repo.rooms.filter(r => r.hotel_id === result.hotel.id && r.is_active);
+                const rateKey = `hours_${durationHours}` as keyof (typeof rooms)[0]['hourly_rates'];
+                const lowestRate = rooms.length
+                  ? Math.min(...rooms.map(r => r.hourly_rates[rateKey] || 9999))
+                  : null;
+                return { ...result, rooms, lowestRate, durationHours };
+              })
+            }
+          };
+        }
+
+        return {
+          status: 200,
+          body: {
+            success: true,
+            data: list.map(hotel => {
+              const rooms = repo.rooms.filter(r => r.hotel_id === hotel.id && r.is_active);
+              const rateKey = `hours_${durationHours}` as keyof (typeof rooms)[0]['hourly_rates'];
+              const lowestRate = rooms.length
+                ? Math.min(...rooms.map(r => r.hourly_rates[rateKey] || 9999))
+                : null;
+              return { hotel, rooms, lowestRate, durationHours };
+            })
+          }
+        };
       }
 
       // ── ATOMIC BOOKING ENGINE (/api/v1/bookings) ──
@@ -338,8 +508,8 @@ export class ApiRouter {
           adultsCount = 1, childrenCount = 0, specialRequest, couponCode
         } = req.body || {};
 
-        if (!holdId || !guestName || !guestPhone) {
-          return { status: 400, body: { success: false, error: { code: 'INVALID_INPUT', message: 'holdId, guestName, and guestPhone are required.' } } };
+        if (!holdId || !guestName || !guestPhone || !paymentId) {
+          return { status: 400, body: { success: false, error: { code: 'INVALID_INPUT', message: 'holdId, guestName, guestPhone, and paymentId are required.' } } };
         }
 
         const hold = repo.holds.find(h => h.id === holdId);
@@ -436,20 +606,38 @@ export class ApiRouter {
       }
 
       if (method === 'GET' && path.match(/^\/api\/v1\/bookings\/[a-zA-Z0-9_-]+$/)) {
+        const user = await this.authenticate(req);
+        if (!user) {
+          return { status: 401, body: { success: false, error: { code: 'UNAUTHORIZED', message: 'Authentication required.' } } };
+        }
         const bId = path.split('/').pop()!;
         const booking = repo.bookings.find(b => b.id === bId || b.booking_code === bId);
         if (!booking) {
           return { status: 404, body: { success: false, error: { code: 'BOOKING_NOT_FOUND', message: 'Reservation not found.' } } };
         }
+        const ownsBooking = booking.user_id === user.id;
+        const venueAccess = ['staff', 'host'].includes(user.role)
+          ? await this.canAccessVenue(user, booking.hotel_id, user.role === 'staff')
+          : false;
+        if (!ownsBooking && user.role !== 'admin' && !venueAccess) {
+          return { status: 403, body: { success: false, error: { code: 'FORBIDDEN', message: 'Access denied for this reservation.' } } };
+        }
         return { status: 200, body: { success: true, data: { booking } } };
       }
 
       if (method === 'POST' && path.match(/^\/api\/v1\/bookings\/[a-zA-Z0-9_-]+\/cancel$/)) {
+        const user = await this.authenticate(req);
+        if (!user) {
+          return { status: 401, body: { success: false, error: { code: 'UNAUTHORIZED', message: 'Authentication required to cancel a booking.' } } };
+        }
         const parts = path.split('/');
         const bId = parts[parts.length - 2];
         const booking = repo.bookings.find(b => b.id === bId || b.booking_code === bId);
         if (!booking) {
           return { status: 404, body: { success: false, error: { code: 'BOOKING_NOT_FOUND', message: 'Reservation not found.' } } };
+        }
+        if (user.role !== 'admin' && booking.user_id !== user.id) {
+          return { status: 403, body: { success: false, error: { code: 'FORBIDDEN', message: 'You can only cancel your own bookings.' } } };
         }
 
         if (booking.status === 'cancelled') {
@@ -490,21 +678,24 @@ export class ApiRouter {
 
       // ── SECUREPASS QR MODULE (/api/v1/securepass) ──
       if (method === 'POST' && path === '/api/v1/securepass/verify') {
-        const { codeOrPin, venueId, staffId = 'staff-01' } = req.body || {};
-        if (!codeOrPin) {
-          return { status: 400, body: { success: false, error: { code: 'INVALID_INPUT', message: 'QR token or PIN is required.' } } };
+        const staff = await this.authenticate(req);
+        if (!staff || !['staff', 'host', 'admin'].includes(staff.role)) {
+          return { status: 401, body: { success: false, error: { code: 'UNAUTHORIZED', message: 'Staff or partner authentication required for SecurePass verification.' } } };
+        }
+        const { codeOrPin, venueId } = req.body || {};
+        if (!codeOrPin || !venueId) {
+          return { status: 400, body: { success: false, error: { code: 'INVALID_INPUT', message: 'QR token or PIN and venueId are required.' } } };
         }
 
         let cleanQuery = String(codeOrPin).trim();
         if (cleanQuery.startsWith('{') && cleanQuery.endsWith('}')) {
           try {
             const parsed = JSON.parse(cleanQuery);
-            cleanQuery = parsed.token || parsed.code || cleanQuery;
+            cleanQuery = parsed.token || cleanQuery;
           } catch {}
         }
 
-        const booking = repo.bookings.find(b => 
-          b.booking_code.toUpperCase() === cleanQuery.toUpperCase() ||
+        const booking = repo.bookings.find(b =>
           (b.qr_token && b.qr_token.toUpperCase() === cleanQuery.toUpperCase()) ||
           b.checkin_pin === cleanQuery
         );
@@ -527,9 +718,9 @@ export class ApiRouter {
           };
         }
 
-        // Venue restriction check
-        if (venueId && booking.hotel_id !== venueId) {
-          return { status: 403, body: { success: false, error: { code: 'WRONG_VENUE', message: `Wrong Venue! Pass belongs to ${booking.hotel?.name || 'another hotel'}.` } } };
+        // Check venue membership before returning booking details or mutating state.
+        if (booking.hotel_id !== venueId || !await this.canAccessVenue(staff, booking.hotel_id, staff.role === 'staff')) {
+          return { status: 403, body: { success: false, error: { code: 'FORBIDDEN', message: 'Staff access is not assigned to this venue.' } } };
         }
 
         // Single-use check
@@ -543,6 +734,10 @@ export class ApiRouter {
 
         if (booking.status === 'checked_out') {
           return { status: 400, body: { success: false, error: { code: 'STAY_COMPLETED', message: 'Expired Reservation: Guest stay has already ended.' } } };
+        }
+
+        if (booking.status !== 'confirmed' || booking.payment_status !== 'paid' || !this.isCheckInTimeEligible(booking)) {
+          return { status: 409, body: { success: false, error: { code: 'CHECKIN_NOT_ELIGIBLE', message: 'This paid reservation is outside its permitted check-in window.' } } };
         }
 
         // Atomically consume token and mark check-in
@@ -565,10 +760,18 @@ export class ApiRouter {
       }
 
       if (method === 'POST' && path === '/api/v1/securepass/check-out') {
+        const staff = await this.authenticate(req);
+        if (!staff || !['staff', 'host', 'admin'].includes(staff.role)) {
+          return { status: 401, body: { success: false, error: { code: 'UNAUTHORIZED', message: 'Staff or partner authentication required for check-out.' } } };
+        }
         const { bookingId } = req.body || {};
         const booking = repo.bookings.find(b => b.id === bookingId || b.booking_code === bookingId);
         if (!booking) {
           return { status: 404, body: { success: false, error: { code: 'BOOKING_NOT_FOUND', message: 'Reservation not found.' } } };
+        }
+
+        if (!await this.canAccessVenue(staff, booking.hotel_id, staff.role === 'staff')) {
+          return { status: 403, body: { success: false, error: { code: 'FORBIDDEN', message: 'Staff access is not assigned to this venue.' } } };
         }
 
         if (booking.status === 'checked_out') {
@@ -577,6 +780,10 @@ export class ApiRouter {
 
         if (booking.status === 'cancelled') {
           return { status: 400, body: { success: false, error: { code: 'BOOKING_CANCELLED', message: 'Cannot checkout a cancelled reservation.' } } };
+        }
+
+        if (booking.status !== 'checked_in') {
+          return { status: 409, body: { success: false, error: { code: 'CHECKIN_REQUIRED', message: 'A guest must have a valid check-in before checkout.' } } };
         }
 
         booking.status = 'checked_out';
@@ -594,54 +801,52 @@ export class ApiRouter {
 
       // ── PAYMENTS MODULE (/api/v1/payments) ──
       if (method === 'POST' && path === '/api/v1/payments/create-order') {
-        const { bookingCode, amountPaise, customerEmail, customerPhone } = req.body || {};
-        const orderId = 'order_sim_' + Math.random().toString(36).substring(2, 9);
-        const order = {
-          orderId,
-          bookingCode: bookingCode || 'BK999',
-          amountPaise: amountPaise || 99900,
-          currency: 'INR',
-          status: 'created',
-          customerEmail: customerEmail || 'guest@example.com',
-          customerPhone: customerPhone || '+91 98765 00000',
-          createdAt: new Date().toISOString()
+        return {
+          status: 503,
+          body: {
+            success: false,
+            error: {
+              code: 'PAYMENT_ORDER_UNAVAILABLE',
+              message: 'Payment orders are disabled until a database-backed booking and server-verified amount are available.'
+            }
+          }
         };
-
-        return { status: 201, body: { success: true, data: order } };
       }
 
       if (method === 'POST' && path === '/api/v1/payments/webhooks/razorpay') {
         const rawSignature = req.headers['x-razorpay-signature'] || '';
-        const secret = process.env.RAZORPAY_WEBHOOK_SECRET || 'test_webhook_secret';
-        const rawBody = typeof req.body === 'string' ? req.body : JSON.stringify(req.body);
+        const secret = process.env.RAZORPAY_WEBHOOK_SECRET;
+        if (!secret || !req.rawBody || !rawSignature) {
+          return { status: 503, body: { success: false, error: { code: 'WEBHOOK_NOT_CONFIGURED', message: 'Webhook verification and durable storage are not configured.' } } };
+        }
+        const rawBody = req.rawBody;
 
         // Verify HMAC-SHA256 signature
         const expected = createHmac('sha256', secret).update(rawBody).digest('hex');
-        const signatureValid = (rawSignature === expected) || (process.env.NODE_ENV !== 'production');
+        const provided = /^[a-f0-9]{64}$/i.test(rawSignature) ? Buffer.from(rawSignature, 'hex') : Buffer.alloc(0);
+        const expectedBytes = Buffer.from(expected, 'hex');
+        const signatureValid = provided.length === expectedBytes.length && timingSafeEqual(provided, expectedBytes);
 
         if (!signatureValid) {
           return { status: 400, body: { success: false, error: { code: 'INVALID_SIGNATURE', message: 'Signature verification failed.' } } };
         }
 
-        const event = typeof req.body === 'object' ? req.body : JSON.parse(rawBody);
-        const eventId = event.event_id || event.id || 'evt_' + Math.random().toString(36).substring(2, 9);
-
-        // Deduplication
-        if (repo.webhookInbox.has(eventId)) {
-          return { status: 200, body: { success: true, message: 'Event already processed idempotently.' } };
-        }
-        repo.webhookInbox.add(eventId);
-
-        return { status: 200, body: { success: true, message: 'Webhook received and processed.' } };
+        const eventId = req.headers['x-razorpay-event-id'];
+        if (!eventId) return { status: 400, body: { success: false, error: { code: 'MISSING_EVENT_ID', message: 'Razorpay event ID header is required.' } } };
+        // Acknowledge only after durable inbox/idempotency storage is implemented.
+        return { status: 503, body: { success: false, error: { code: 'WEBHOOK_STORAGE_UNAVAILABLE', message: 'Webhook verified, but no durable event inbox is configured; retry later.' } } };
       }
 
       // ── PARTNER MODULE (/api/v1/partners) ──
       if (method === 'GET' && path === '/api/v1/partners/earnings') {
-        const user = this.authenticate(req);
+        const user = await this.authenticate(req);
         if (!user) {
           return { status: 401, body: { success: false, error: { code: 'UNAUTHORIZED', message: 'Partner authorization required.' } } };
         }
-        const hostHotels = repo.hotels.filter(h => h.host_id === user.id || user.role === 'admin' || user.role === 'host');
+        if (!['host', 'admin'].includes(user.role)) {
+          return { status: 403, body: { success: false, error: { code: 'FORBIDDEN', message: 'Verified partner access required.' } } };
+        }
+        const hostHotels = repo.hotels.filter(h => user.role === 'admin' || h.host_id === user.id);
         const hotelIds = hostHotels.map(h => h.id);
         const partnerBookings = repo.bookings.filter(b => hotelIds.includes(b.hotel_id));
 
@@ -669,8 +874,12 @@ export class ApiRouter {
       }
 
       if (method === 'POST' && path === '/api/v1/partners/properties') {
+        const user = await this.authenticate(req);
+        if (!user) return { status: 401, body: { success: false, error: { code: 'UNAUTHORIZED', message: 'Authentication required.' } } };
+        if (!['host', 'admin'].includes(user.role)) return { status: 403, body: { success: false, error: { code: 'FORBIDDEN', message: 'Partner access required.' } } };
         const newHotel: Hotel = {
           ...req.body,
+          host_id: user.id,
           id: 'htl-' + Math.random().toString(36).substring(2, 9),
           status: 'pending',
           rating: 5.0,
@@ -683,6 +892,9 @@ export class ApiRouter {
 
       // ── ADMIN MODULE (/api/v1/admin) ──
       if (method === 'GET' && path === '/api/v1/admin/overview') {
+        const user = await this.authenticate(req);
+        if (!user) return { status: 401, body: { success: false, error: { code: 'UNAUTHORIZED', message: 'Authentication required.' } } };
+        if (user.role !== 'admin') return { status: 403, body: { success: false, error: { code: 'FORBIDDEN', message: 'Administrator access required.' } } };
         const totalGross = repo.bookings.filter(b => b.status !== 'cancelled').reduce((acc, b) => acc + b.total_amount, 0);
         return {
           status: 200,
@@ -700,6 +912,9 @@ export class ApiRouter {
       }
 
       if (method === 'POST' && path.match(/^\/api\/v1\/admin\/properties\/[a-zA-Z0-9_-]+\/approve$/)) {
+        const user = await this.authenticate(req);
+        if (!user) return { status: 401, body: { success: false, error: { code: 'UNAUTHORIZED', message: 'Authentication required.' } } };
+        if (user.role !== 'admin') return { status: 403, body: { success: false, error: { code: 'FORBIDDEN', message: 'Administrator access required.' } } };
         const propId = path.split('/')[5];
         const hotel = repo.hotels.find(h => h.id === propId);
         if (!hotel) return { status: 404, body: { success: false, error: { code: 'NOT_FOUND', message: 'Property not found' } } };
@@ -708,6 +923,9 @@ export class ApiRouter {
       }
 
       if (method === 'POST' && path.match(/^\/api\/v1\/admin\/properties\/[a-zA-Z0-9_-]+\/reject$/)) {
+        const user = await this.authenticate(req);
+        if (!user) return { status: 401, body: { success: false, error: { code: 'UNAUTHORIZED', message: 'Authentication required.' } } };
+        if (user.role !== 'admin') return { status: 403, body: { success: false, error: { code: 'FORBIDDEN', message: 'Administrator access required.' } } };
         const propId = path.split('/')[5];
         const hotel = repo.hotels.find(h => h.id === propId);
         if (!hotel) return { status: 404, body: { success: false, error: { code: 'NOT_FOUND', message: 'Property not found' } } };
@@ -716,6 +934,9 @@ export class ApiRouter {
       }
 
       if (method === 'POST' && path.match(/^\/api\/v1\/admin\/properties\/[a-zA-Z0-9_-]+\/suspend$/)) {
+        const user = await this.authenticate(req);
+        if (!user) return { status: 401, body: { success: false, error: { code: 'UNAUTHORIZED', message: 'Authentication required.' } } };
+        if (user.role !== 'admin') return { status: 403, body: { success: false, error: { code: 'FORBIDDEN', message: 'Administrator access required.' } } };
         const propId = path.split('/')[5];
         const hotel = repo.hotels.find(h => h.id === propId);
         if (!hotel) return { status: 404, body: { success: false, error: { code: 'NOT_FOUND', message: 'Property not found' } } };
@@ -725,9 +946,12 @@ export class ApiRouter {
 
       // ── AUDIT & SYSTEM STATE INSPECTION (/api/v1/system/state) ──
       if (method === 'GET' && path === '/api/v1/system/state') {
-        const user = this.authenticate(req);
+        const user = await this.authenticate(req);
         // Only allow admin or authorized staff to inspect database state
-        if (user && user.role !== 'admin') {
+        if (!user) {
+          return { status: 401, body: { success: false, error: { code: 'UNAUTHORIZED', message: 'Authentication required.' } } };
+        }
+        if (user.role !== 'admin') {
           return { status: 403, body: { success: false, error: { code: 'FORBIDDEN', message: 'Admin access required to view raw system state.' } } };
         }
 

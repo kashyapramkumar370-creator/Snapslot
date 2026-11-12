@@ -5,11 +5,12 @@ import { useAppStore } from '@/services/store';
 import { formatCurrency, calculateCheckoutTime } from '@/lib/utils';
 import { Button } from '@/components/ui/Button';
 import { BookingDuration } from '@/types';
+import { AuthRequiredModal } from '@/components/auth/AuthRequiredModal';
 
 export const RoomDetail: React.FC = () => {
   const { id, roomId } = useParams<{ id: string; roomId: string }>();
   const navigate = useNavigate();
-  const { hotels, rooms, searchFilters, createBookingHold } = useAppStore();
+  const { hotels, rooms, currentUser, searchFilters, createBookingHold } = useAppStore();
 
   const hotel = hotels.find(h => h.id === id);
   const room = rooms.find(r => r.id === roomId);
@@ -18,6 +19,7 @@ export const RoomDetail: React.FC = () => {
   const [date, setDate] = useState(searchFilters.date || new Date().toISOString().split('T')[0]);
   const [time, setTime] = useState(searchFilters.time || '12:00');
   const [error, setError] = useState<string | null>(null);
+  const [isAuthModalOpen, setIsAuthModalOpen] = useState(false);
 
   if (!hotel || !room) {
     return (
@@ -32,7 +34,7 @@ export const RoomDetail: React.FC = () => {
   const price = room.hourly_rates[rateKey] || 999;
   const checkoutTime = calculateCheckoutTime(time, duration);
 
-  const handleBook = () => {
+  const executeBook = () => {
     setError(null);
     const res = createBookingHold(room.id, date, time, duration);
     if (!res.success) {
@@ -40,6 +42,14 @@ export const RoomDetail: React.FC = () => {
       return;
     }
     navigate(`/checkout/${res.hold?.id}`);
+  };
+
+  const handleBook = () => {
+    if (!currentUser) {
+      setIsAuthModalOpen(true);
+      return;
+    }
+    executeBook();
   };
 
   return (
@@ -161,6 +171,17 @@ export const RoomDetail: React.FC = () => {
             </div>
           </div>
         </div>
+
+        <AuthRequiredModal
+          isOpen={isAuthModalOpen}
+          onClose={() => setIsAuthModalOpen(false)}
+          onSuccess={() => {
+            setIsAuthModalOpen(false);
+            executeBook();
+          }}
+          title="Sign in to Lock Your Room"
+          subtitle={`Please log in or create an account to reserve ${room.name} at ${hotel.name}.`}
+        />
       </div>
     </div>
   );

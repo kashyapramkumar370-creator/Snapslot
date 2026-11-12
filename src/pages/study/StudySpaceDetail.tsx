@@ -8,11 +8,12 @@ import {
 import { useAppStore } from '@/services/store';
 import { formatCurrency, calculateCheckoutTime } from '@/lib/utils';
 import { Button } from '@/components/ui/Button';
+import { AuthRequiredModal } from '@/components/auth/AuthRequiredModal';
 
 export const StudySpaceDetail: React.FC = () => {
   const { id } = useParams<{ id: string }>();
   const navigate = useNavigate();
-  const { studySpaces, rooms, createBookingHold } = useAppStore();
+  const { studySpaces, rooms, currentUser, createBookingHold } = useAppStore();
 
   const space = studySpaces.find(s => s.id === id) || studySpaces[0];
 
@@ -22,12 +23,13 @@ export const StudySpaceDetail: React.FC = () => {
   const [startTime, setStartTime] = useState<string>('10:00');
   const [activeImgIdx, setActiveImgIdx] = useState<number>(0);
   const [holdError, setHoldError] = useState<string | null>(null);
+  const [isAuthModalOpen, setIsAuthModalOpen] = useState(false);
 
   const selectedSeat = space.seats.find(s => s.id === selectedSeatId);
   const totalPrice = space.hourly_rate * selectedDuration;
   const checkoutTime = calculateCheckoutTime(startTime, selectedDuration as any);
 
-  const handleReserveSeat = () => {
+  const executeReserveSeat = () => {
     // Map to first available demo room hold so checkout pipeline works seamlessly
     const demoRoomId = rooms[0]?.id || 'rm-001';
     const res = createBookingHold(demoRoomId, studyDate, startTime, (selectedDuration <= 2 ? 2 : selectedDuration <= 4 ? 4 : selectedDuration <= 6 ? 6 : 12) as any);
@@ -36,6 +38,14 @@ export const StudySpaceDetail: React.FC = () => {
     } else {
       setHoldError(res.error || 'Seat unavailable for this slot.');
     }
+  };
+
+  const handleReserveSeat = () => {
+    if (!currentUser) {
+      setIsAuthModalOpen(true);
+      return;
+    }
+    executeReserveSeat();
   };
 
   return (
@@ -300,6 +310,16 @@ export const StudySpaceDetail: React.FC = () => {
 
         </div>
 
+        <AuthRequiredModal
+          isOpen={isAuthModalOpen}
+          onClose={() => setIsAuthModalOpen(false)}
+          onSuccess={() => {
+            setIsAuthModalOpen(false);
+            executeReserveSeat();
+          }}
+          title="Sign in to Reserve Study Space"
+          subtitle={`Please log in or create an account to hold your study pod at ${space.name}.`}
+        />
       </div>
     </div>
   );

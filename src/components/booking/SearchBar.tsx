@@ -2,13 +2,13 @@ import React, { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { 
   MapPin, Calendar, Clock, Timer, Users, Search as SearchIcon, 
-  Bed, BookOpen, Gamepad2, Sparkles, ShieldCheck 
+  Bed, BookOpen, Gamepad2, Sparkles, ShieldCheck, Home as HomeIcon 
 } from 'lucide-react';
 import { useAppStore } from '@/services/store';
 
 export interface SearchBarProps {
   className?: string;
-  defaultCategory?: 'stays' | 'study' | 'gaming';
+  defaultCategory?: 'stays' | 'pg' | 'study' | 'gaming';
 }
 
 export const SearchBar: React.FC<SearchBarProps> = ({ 
@@ -18,8 +18,8 @@ export const SearchBar: React.FC<SearchBarProps> = ({
   const navigate = useNavigate();
   const { searchFilters, setSearchFilters } = useAppStore();
 
-  const [activeTab, setActiveTab] = useState<'stays' | 'study' | 'gaming'>(
-    defaultCategory === 'stays' || defaultCategory === 'study' || defaultCategory === 'gaming' 
+  const [activeTab, setActiveTab] = useState<'stays' | 'pg' | 'study' | 'gaming'>(
+    defaultCategory === 'stays' || defaultCategory === 'pg' || defaultCategory === 'study' || defaultCategory === 'gaming' 
       ? defaultCategory 
       : 'stays'
   );
@@ -47,6 +47,9 @@ export const SearchBar: React.FC<SearchBarProps> = ({
     if (activeTab === 'stays') {
       setSearchFilters({ location, date, time, duration: stayDuration as any, guests, category: 'stays' });
       navigate(`/search?category=stays&location=${encodeURIComponent(location)}&duration=${stayDuration}&date=${date}&time=${time}`);
+    } else if (activeTab === 'pg') {
+      setSearchFilters({ location, date, time, duration: stayDuration as any, guests, category: 'pg' });
+      navigate(`/search?category=pg&location=${encodeURIComponent(location)}&duration=${stayDuration}&date=${date}&time=${time}`);
     } else if (activeTab === 'study') {
       setSearchFilters({ location, date, time, duration: studyDuration as any, guests: seatCount, category: 'study' });
       navigate(`/study?location=${encodeURIComponent(location)}&duration=${studyDuration}&date=${date}&time=${time}&quiet=${quietPref}`);
@@ -59,10 +62,11 @@ export const SearchBar: React.FC<SearchBarProps> = ({
   return (
     <div className={`bg-white rounded-3xl border border-slate-200 shadow-xl overflow-hidden ${className}`}>
       
-      {/* ── 3 CATEGORY TABS (Stays, Study Libraries, Gaming Studios) ── */}
+      {/* ── 4 CATEGORY TABS (Stays, PG & Co-Living, Study Libraries, Gaming Studios) ── */}
       <div className="flex items-center border-b border-slate-200 bg-slate-50/80 overflow-x-auto no-scrollbar">
         {[
           { id: 'stays', label: 'Hourly Stays', icon: Bed, desc: 'Hotels & Rooms' },
+          { id: 'pg', label: 'PG & Co-Living', icon: HomeIcon, desc: 'Student & Working Hostels' },
           { id: 'study', label: 'Study Libraries', icon: BookOpen, desc: 'Quiet Desks & Cabins' },
           { id: 'gaming', label: 'Gaming Studios', icon: Gamepad2, desc: 'RTX 4080 & PS5 Rigs' }
         ].map((tab) => {

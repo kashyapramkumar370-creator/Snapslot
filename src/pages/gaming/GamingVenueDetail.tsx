@@ -7,11 +7,12 @@ import {
 import { useAppStore } from '@/services/store';
 import { formatCurrency, calculateCheckoutTime } from '@/lib/utils';
 import { Button } from '@/components/ui/Button';
+import { AuthRequiredModal } from '@/components/auth/AuthRequiredModal';
 
 export const GamingVenueDetail: React.FC = () => {
   const { id } = useParams<{ id: string }>();
   const navigate = useNavigate();
-  const { gamingVenues, rooms, createBookingHold } = useAppStore();
+  const { gamingVenues, rooms, currentUser, createBookingHold } = useAppStore();
 
   const venue = gamingVenues.find(v => v.id === id) || gamingVenues[0];
 
@@ -21,12 +22,13 @@ export const GamingVenueDetail: React.FC = () => {
   const [startTime, setStartTime] = useState<string>('14:00');
   const [activeImgIdx, setActiveImgIdx] = useState<number>(0);
   const [holdError, setHoldError] = useState<string | null>(null);
+  const [isAuthModalOpen, setIsAuthModalOpen] = useState(false);
 
   const selectedStation = venue.stations.find(s => s.id === selectedStationId) || venue.stations[0];
   const totalPrice = (selectedStation?.hourlyRate || 99) * selectedDuration;
   const checkoutTime = calculateCheckoutTime(startTime, selectedDuration as any);
 
-  const handleBookGaming = () => {
+  const executeBookGaming = () => {
     const demoRoomId = rooms[0]?.id || 'rm-001';
     const res = createBookingHold(demoRoomId, gameDate, startTime, (selectedDuration <= 2 ? 2 : selectedDuration <= 4 ? 4 : selectedDuration <= 6 ? 6 : 12) as any);
     if (res.success && res.hold) {
@@ -34,6 +36,14 @@ export const GamingVenueDetail: React.FC = () => {
     } else {
       setHoldError(res.error || 'Station unavailable for selected time slot.');
     }
+  };
+
+  const handleBookGaming = () => {
+    if (!currentUser) {
+      setIsAuthModalOpen(true);
+      return;
+    }
+    executeBookGaming();
   };
 
   return (
@@ -245,6 +255,16 @@ export const GamingVenueDetail: React.FC = () => {
 
         </div>
 
+        <AuthRequiredModal
+          isOpen={isAuthModalOpen}
+          onClose={() => setIsAuthModalOpen(false)}
+          onSuccess={() => {
+            setIsAuthModalOpen(false);
+            executeBookGaming();
+          }}
+          title="Sign in to Book Gaming Station"
+          subtitle={`Please log in or create an account to reserve ${selectedStation.name} at ${venue.name}.`}
+        />
       </div>
     </div>
   );

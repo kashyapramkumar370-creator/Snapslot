@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
-import { Mail, Phone, Lock, User, Building2, AlertCircle, ShieldCheck, FileText } from 'lucide-react';
+import { Mail, Phone, Lock, User, Building2, AlertCircle } from 'lucide-react';
 import { useAppStore } from '@/services/store';
 import { Button } from '@/components/ui/Button';
 import { Input } from '@/components/ui/Input';
@@ -9,16 +9,15 @@ export const Register: React.FC = () => {
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
   const initialRole = searchParams.get('role') === 'host' ? 'host' : 'customer';
+  const initialEmail = searchParams.get('email') || '';
 
-  const { setCurrentUser, registeredUsers } = useAppStore();
+  const { registerUser } = useAppStore();
 
   const [role, setRole] = useState<'customer' | 'host'>(initialRole);
   const [name, setName] = useState('');
-  const [email, setEmail] = useState('');
+  const [email, setEmail] = useState(initialEmail);
   const [phone, setPhone] = useState('');
   const [hotelName, setHotelName] = useState('');
-  const [govtIdType, setGovtIdType] = useState('Aadhaar Card');
-  const [govtIdNumber, setGovtIdNumber] = useState('');
   const [password, setPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
   const [agreeTerms, setAgreeTerms] = useState(false);
@@ -38,41 +37,34 @@ export const Register: React.FC = () => {
       return;
     }
     if (!agreeTerms) {
-      setError('You must accept the SnapSlot Terms & Conditions.');
-      return;
-    }
-
-    const existing = registeredUsers.find(u => u.email.toLowerCase() === email.trim().toLowerCase());
-    if (existing) {
-      setError('An account with this email address already exists. Please sign in instead.');
+      setError('Please accept the SnapSlot Terms & Conditions to continue.');
       return;
     }
 
     setIsLoading(true);
 
     setTimeout(() => {
-      const newProfile = {
-        id: 'usr-' + Math.random().toString(36).substring(2, 9),
-        email: email.trim().toLowerCase(),
-        full_name: role === 'host' && hotelName ? `${name} (${hotelName})` : name,
-        phone,
-        role: role,
-        city: 'Lucknow',
-        wallet_balance: 0, // Fresh user has 0 coins
-        govt_id_type: role === 'customer' && govtIdNumber ? govtIdType : undefined,
-        govt_id_number: role === 'customer' && govtIdNumber ? govtIdNumber.trim() : undefined,
-        id_verified: false, // Fresh user is unverified until hotel physical check-in
-        created_at: new Date().toISOString()
-      };
+      const res = registerUser({
+        name: name.trim(),
+        email: email.trim(),
+        phone: phone.trim(),
+        role,
+        hotelName: role === 'host' ? hotelName.trim() : undefined
+      });
 
-      setCurrentUser(newProfile);
+      setIsLoading(false);
+
+      if (!res.success) {
+        setError(res.error || 'Registration failed. Please try again.');
+        return;
+      }
+
       if (role === 'host') {
         navigate('/host/dashboard');
       } else {
         navigate('/search');
       }
-      setIsLoading(false);
-    }, 700);
+    }, 400);
   };
 
   return (
@@ -186,41 +178,6 @@ export const Register: React.FC = () => {
                 icon={<Phone className="w-4 h-4" />}
               />
             </div>
-
-            {role === 'customer' && (
-              <div className="p-3.5 bg-blue-50/60 border border-blue-100 rounded-2xl space-y-3">
-                <div className="flex items-center gap-2">
-                  <ShieldCheck className="w-4 h-4 text-blue-600" />
-                  <span className="text-xs font-bold text-slate-800">Govt ID Proof (For faster check-in)</span>
-                </div>
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                  <div>
-                    <label className="block text-[11px] font-bold text-slate-600 uppercase mb-1">ID Document Type</label>
-                    <select
-                      value={govtIdType}
-                      onChange={(e) => setGovtIdType(e.target.value)}
-                      className="w-full text-xs font-semibold bg-white border border-slate-200 rounded-xl px-3 py-2.5 text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-500"
-                    >
-                      <option value="Aadhaar Card">Aadhaar Card</option>
-                      <option value="Driving License">Driving License</option>
-                      <option value="Voter ID">Voter ID</option>
-                      <option value="Passport">Passport</option>
-                    </select>
-                  </div>
-                  <div>
-                    <label className="block text-[11px] font-bold text-slate-600 uppercase mb-1">ID Number</label>
-                    <Input
-                      type="text"
-                      value={govtIdNumber}
-                      onChange={(e) => setGovtIdNumber(e.target.value)}
-                      placeholder="e.g. 5678 1234 9012"
-                      icon={<FileText className="w-4 h-4" />}
-                    />
-                  </div>
-                </div>
-                <p className="text-[10px] text-slate-500">Original ID must be presented physically by guests at hotel check-in.</p>
-              </div>
-            )}
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div>

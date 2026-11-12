@@ -1,11 +1,18 @@
-import { defineConfig, Plugin } from 'vite';
+import { defineConfig, loadEnv, Plugin } from 'vite';
 import react from '@vitejs/plugin-react';
 import path from 'path';
 
 function backendApiPlugin(): Plugin {
+  let apiRouterPromise: Promise<{ apiRouter: { handle: (request: any) => Promise<any> } }> | undefined;
+
   return {
     name: 'snapslot-backend-api-plugin',
     configureServer(server) {
+      // Load server-only credentials for the local API without defining them in the browser bundle.
+      const serverEnv = loadEnv(server.config.mode, server.config.root, '');
+      for (const [key, value] of Object.entries(serverEnv)) {
+        if (process.env[key] === undefined) process.env[key] = value;
+      }
       server.middlewares.use(async (req, res, next) => {
         if (!req.url || (!req.url.startsWith('/api') && !req.url.startsWith('/api/v1'))) {
           return next();
@@ -36,14 +43,15 @@ function backendApiPlugin(): Plugin {
           }
 
           try {
-            // Require pre-bundled production server module
-            const { apiRouter } = require(path.resolve(__dirname, '.server/server.cjs'));
+            apiRouterPromise ??= server.ssrLoadModule('/src/backend/api/router.ts') as Promise<{ apiRouter: { handle: (request: any) => Promise<any> } }>;
+            const { apiRouter } = await apiRouterPromise;
             const apiRes = await apiRouter.handle({
               method: req.method || 'GET',
               url: req.url || '/',
               pathname,
               query,
               body,
+              rawBody: rawBuffer.toString('utf-8'),
               headers
             });
 
@@ -51,7 +59,7 @@ function backendApiPlugin(): Plugin {
             res.setHeader('Content-Type', 'application/json');
             if (apiRes.headers) {
               for (const [hk, hv] of Object.entries(apiRes.headers)) {
-                res.setHeader(hk, hv);
+                if (hv !== undefined) res.setHeader(hk, String(hv));
               }
             }
             res.end(JSON.stringify(apiRes.body));
@@ -80,8 +88,8 @@ export default defineConfig({
         manualChunks: {
           'vendor-react': ['react', 'react-dom', 'react-router-dom'],
           'vendor-ui': ['lucide-react', 'clsx', 'tailwind-merge'],
-          'vendor-state': ['@tanstack/react-query', 'zustand'],
-          'vendor-utils': ['date-fns', 'qrcode'],
+          'vendor-state': ['zustand'],
+          'vendor-utils': ['qrcode'],
         },
       },
     },

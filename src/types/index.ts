@@ -15,14 +15,17 @@ export interface Profile {
   emergency_contact?: string;
   wallet_balance: number;
   created_at: string;
+  /** Local showcase identity. Never use this flag as authorization for real data. */
+  is_demo?: boolean;
 }
 
-export type PropertyType = 'hotel' | 'boutique' | 'guesthouse' | 'transit_hub';
+export type PropertyType = 'hotel' | 'pg' | 'boutique' | 'guesthouse' | 'transit_hub';
 export type HotelStatus = 'pending' | 'approved' | 'rejected' | 'suspended';
 
 export interface Hotel {
   id: string;
   host_id: string;
+  property_type?: PropertyType;
   name: string;
   tagline: string;
   description: string;
@@ -35,8 +38,10 @@ export interface Hotel {
   status: HotelStatus;
   images: string[];
   amenities: string[];
-  check_in_instructions: string;
-  hotel_policies: string[];
+  check_in_instructions?: string;
+  hotel_policies?: string[];
+  rules?: string[];
+  phone?: string;
   cancellation_policy: string;
   is_demo?: boolean;
   rating: number;
@@ -53,8 +58,10 @@ export interface Room {
   hotel_id: string;
   name: string;
   room_type: string;
-  capacity: number;
-  bed_type: string;
+  capacity?: number;
+  capacity_adults?: number;
+  capacity_children?: number;
+  bed_type?: string;
   images: string[];
   amenities: string[];
   hourly_rates: {
@@ -69,6 +76,7 @@ export interface Room {
     [key: string]: number | undefined;
   };
   total_inventory: number;
+  description?: string;
   is_active: boolean;
   extra_guest_charge?: number; // Supplementary fee per guest beyond standard base (default: ₹300)
   created_at: string;
@@ -198,7 +206,7 @@ export interface SearchFilters {
   rating?: number;
   amenities?: string[];
   sortBy?: 'recommended' | 'price_asc' | 'price_desc' | 'rating';
-  category?: 'stays' | 'study' | 'gaming' | 'luggage';
+  category?: 'stays' | 'pg' | 'study' | 'gaming' | 'luggage';
 }
 
 // ── Study Space Types ──

@@ -71,7 +71,7 @@ The SQL tests verify unique event storage and allowed payment/refund states, not
 Names below come from `.env.example`; no real `.env` values were read.
 
 - Supabase client: `VITE_SUPABASE_URL`, `VITE_SUPABASE_ANON_KEY` (public client key).
-- Supabase server: `SUPABASE_URL` and `SUPABASE_SERVICE_ROLE_KEY` (server-only; never expose in frontend assets). `DATABASE_URL` is documented for direct PostgreSQL access but no production direct-pool transaction path was verified.
+- Supabase server: `SUPABASE_URL` and `SUPABASE_SECRET_KEY` (server-only; never expose in frontend assets). The API accesses PostgreSQL through Supabase REST/RPC; no separate direct-pool connection string is configured.
 - Razorpay sandbox: `RAZORPAY_KEY_ID`, `RAZORPAY_KEY_SECRET`, and `RAZORPAY_WEBHOOK_SECRET` on the server; `VITE_RAZORPAY_KEY_ID` may contain only the publishable test key.
 - Configure the Razorpay dashboard webhook URL and signing secret to match the server secret, enable the events handled by the processor, and use sandbox payments only during integration verification. Production credentials must be provisioned separately through deployment secret storage after the sandbox flow passes. Do not put `RAZORPAY_KEY_SECRET`, `RAZORPAY_WEBHOOK_SECRET`, or the service-role key in any `VITE_*` variable.
 
@@ -89,3 +89,42 @@ Names below come from `.env.example`; no real `.env` values were read.
 ## Git status
 
 The checkout had extensive pre-existing modified and untracked work on `main`, with no Git remote or pull-request context. The verified schema migration, database tests, QA wording correction, and this report were committed locally as an isolated subset. Mixed application files remain unstaged to preserve the pre-existing user work. No remote push occurred.
+
+## Authentication and demo access follow-up
+
+Date: 2026-11-06. This follow-up is in the working tree and is not yet committed.
+
+- The active provider remains **Supabase Auth**. A read-only public Auth settings request previously returned signup enabled, email auth enabled, and `mailer_autoconfirm: false`; the project requires email confirmation. The SMTP sender, redirect allowlist, templates, and delivery logs are still not visible through that public endpoint.
+- Per the user's latest direction, the UI no longer offers passwordless magic-link sign-in. Login now calls Supabase `signInWithPassword`; registration uses Supabase `signUp` with a password, and password recovery uses Supabase's reset flow. Supabase email confirmation remains enabled. A confirmation email may still contain a verification link; it confirms account ownership and does not replace password login. See [Supabase password authentication](https://supabase.com/docs/guides/auth/passwords) and [email confirmation settings](https://supabase.com/docs/guides/auth/auth-email-templates).
+- The `/auth/callback` route completes account confirmation and password recovery. Authorization role is read from trusted `app_metadata`; client-selected customer/host intent cannot grant a privileged role. Host registration proceeds through partner onboarding until an authorized process grants host access.
+- Login offers `Use as a demo user` with a customer demo and a hotel-partner demo. Both are visibly marked as demo; these identities are local-only, do not use real credentials, and do not sync their state to Supabase. The partner demo is linked to the seeded sample property. Demo actions change only local demo state; real partner operations remain blocked in production until durable backend operations are available.
+- **PASS — TypeScript:** `npx tsc --noEmit`.
+- **PASS — Auth/demo regression:** `npx esbuild scripts/test-auth-access.ts --bundle --platform=node --format=cjs --alias:@=./src --outfile=/private/tmp/test-auth-access.cjs && node /private/tmp/test-auth-access.cjs`. Confirms separate demo roles and that user-controlled metadata cannot grant privileged roles.
+- **PASS — API harness:** `npm run test:api`, 52/52. This is the existing local in-memory API suite, not hosted Auth/database evidence.
+- **PASS — QA harness:** `npm test`, 23/23. Simulation only; database and gateway readiness remain unverified.
+- **PASS — Production build:** `npm run build`; it completed with the existing CJS `import.meta` and >600 KB JavaScript chunk warnings. Generated server bundles that were already dirty were restored after the run.
+- **PASS — Removed old UI path:** source search found no magic-link sign-in UI or preset fake passwords.
+- **BLOCKED — Hosted password sign-in and confirmation:** The test inbox address was provided, but the direct Auth request with a localhost callback did not return within the available network window and was interrupted. Provider acceptance and email delivery are therefore **indeterminate**; check the inbox before retrying to avoid duplicate messages. The local callback is not a deployed production build. No password was requested or stored.
+- For Supabase's built-in sender, the recipient must be an organization team address and default sending has low limits. See [Supabase Auth testing](https://supabase.com/docs/guides/auth/testing-auth-flows) and [Auth rate limits](https://supabase.com/docs/guides/auth/rate-limits). Local callback URLs must be in the project's redirect allowlist; see [redirect URL configuration](https://supabase.com/docs/guides/auth/redirect-urls).
+- **NOT TESTED —** Actual password login, password registration/confirmation, recovery email, session refresh, local callback completion, and two separate real accounts. SMTP credentials/configuration and Supabase dashboard access remain unavailable.
+- **NOT TESTED — Local visual browser flow:** the computer-use browser is disabled in Work settings, so the login/demo pages were not visually exercised. The local Vite preview is available at `http://127.0.0.1:5173/` for the user to inspect.
+
+### Demo, photo, and approval controls
+
+- To enter the sample flows, open `/login` and choose **Use as a demo user**, then choose Customer demo or Hotel partner demo.
+- A partner can preview a property submission at `/partner-register`; the uploaded image/document files are browser previews only and are not stored. The host dashboard's add-property route is `/host/properties/add`.
+- Hotel approval controls are under **Admin → Hotel Approvals** (`/admin/hotel-approvals`). They require a real Supabase user with a server-managed admin role; no admin demo account is provided. In this checkout the admin UI actions use local state, and production admin operations are paused pending the durable database workflow.
+- **BLOCKED — Persistent photo uploads:** no verified storage bucket/upload API and its storage RLS policy were available, so do not treat the current file picker as a real upload.
+
+## Hosted database, payment, booking, SecurePass, E2E, and load phase status
+
+- **BLOCKED — Hosted Supabase/RLS:** The public Auth settings endpoint was reachable, but no staging SQL connection or management credentials were available to inspect migrations 001–006, run customer/partner/staff/admin identities, inspect direct SQL grants, or test hosted API/RLS separately. Prior local disposable PostgreSQL migration and SQL-policy test results above remain local evidence only.
+- **BLOCKED — Production booking transactions and multi-connection concurrency:** No real hosted database connection or transaction handler was available to execute two simultaneous PostgreSQL booking transactions. The 100-request local in-memory QA scenario is only a simulation; the local PostgreSQL exclusion-constraint test was not a simultaneous-connection test.
+- **BLOCKED — Payment sandbox:** No Razorpay sandbox key ID, secret, or webhook signing secret was configured. No order, signed webhook, duplicate event, reconciliation, or refund was sent to a gateway.
+- **BLOCKED — Database-backed SecurePass:** No hosted DB was available to verify atomic check-in/out, QR replay protection, venue-specific access, and audit persistence. The API and QA suite results above are local harness evidence only.
+- **NOT TESTED — Hosted full E2E/deployment, browser device layouts, accessibility, and load/performance:** No staging deployment or controlled load target/telemetry was available; no P50/P95/P99, throughput, error-rate, CPU, memory, or connection-pool measurements are claimed.
+- **Exact access needed:** staging Supabase project access with permission to read settings/logs and use isolated customer, partner, staff, and admin test identities; a staging-only database connection or SQL editor; two authorized test inboxes; Razorpay sandbox credentials and webhook configuration; and a staging deployment/load-test target. No production migrations were applied and no live payment credentials were used.
+
+## Follow-up Git status
+
+The password/demo integration touches application files already dirty before this follow-up (`src/App.tsx`, `src/pages/Login.tsx`, `src/pages/Register.tsx`, `src/services/authService.ts`, and the session sync component). They were not committed as whole files because doing so would include unrelated pre-existing work. The auth-profile helper, demo identities, regression test, callback/recovery page, and report remain uncommitted with that integration. No commit hash is claimed for this follow-up; no remote is configured and nothing was pushed.

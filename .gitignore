@@ -8,3 +8,8 @@ dist-ssr
 .env.production
 .DS_Store
 *.log
+*.tsbuildinfo
+vite.config.js
+vite.config.d.ts
+api/api-router.cjs
+.server/*.cjs

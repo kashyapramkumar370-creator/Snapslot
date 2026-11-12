@@ -4,7 +4,17 @@ import {
   StudySpace, GamingVenue, LuggageFacility, MembershipPlan 
 } from '@/types';
 
-const metaEnv = typeof process !== 'undefined' && process.env ? process.env : ((globalThis as any).importMetaEnv || {}) as any;
+let viteEnv: Record<string, string> = {};
+try {
+  const getEnv = new Function('return typeof import.meta !== "undefined" ? import.meta.env : undefined');
+  const env = getEnv();
+  if (env) viteEnv = env;
+} catch {
+  // ignore
+}
+const metaEnv = typeof process !== 'undefined' && process.env
+  ? { ...viteEnv, ...process.env } as any
+  : { ...((globalThis as any).importMetaEnv || {}), ...viteEnv } as any;
 
 const supabaseUrl = metaEnv.VITE_SUPABASE_URL || 'https://demo-snapslot.supabase.co';
 const supabaseAnonKey = metaEnv.VITE_SUPABASE_ANON_KEY || 'demo-anon-key';
@@ -34,6 +44,8 @@ export const INITIAL_HOTELS: Hotel[] = [
     city: 'Lucknow',
     area: 'Hazratganj',
     pincode: '226001',
+    latitude: 26.8505,
+    longitude: 80.9462,
     status: 'approved',
     distance_from_center: '0.6 km from Hazratganj Metro',
     is_couple_friendly: true,
@@ -48,6 +60,7 @@ export const INITIAL_HOTELS: Hotel[] = [
     check_in_instructions: 'Present your booking QR code or 6-digit PIN at the front desk. Government ID required.',
     hotel_policies: ['Couples allowed with valid ID', 'Quiet hours observed 22:00-07:00', 'No smoking in rooms'],
     cancellation_policy: 'Full refund up to 24 hrs prior to check-in. Tiered policy applies within 24 hrs.',
+    phone: '+91 522-400-1001',
     is_demo: true,
     rating: 4.8,
     review_count: 34,
@@ -63,6 +76,8 @@ export const INITIAL_HOTELS: Hotel[] = [
     city: 'Lucknow',
     area: 'Charbagh',
     pincode: '226004',
+    latitude: 26.8322,
+    longitude: 80.9216,
     status: 'approved',
     distance_from_center: '350m from Charbagh Station Platform 1',
     is_couple_friendly: true,
@@ -76,6 +91,7 @@ export const INITIAL_HOTELS: Hotel[] = [
     check_in_instructions: 'Express check-in via SnapSlot QR code. Show PIN to duty manager.',
     hotel_policies: ['Valid Government ID mandatory', 'Visitors not permitted in rooms'],
     cancellation_policy: 'Flexible hourly cancellation as per standard SnapSlot terms.',
+    phone: '+91 522-400-1002',
     is_demo: true,
     rating: 4.6,
     review_count: 52,
@@ -91,6 +107,8 @@ export const INITIAL_HOTELS: Hotel[] = [
     city: 'Lucknow',
     area: 'Gomti Nagar',
     pincode: '226010',
+    latitude: 26.863,
+    longitude: 81.007,
     status: 'approved',
     distance_from_center: '1.2 km from Vibhuti Khand Hub',
     is_couple_friendly: true,
@@ -104,6 +122,7 @@ export const INITIAL_HOTELS: Hotel[] = [
     check_in_instructions: 'Self check-in kiosk available in lobby with your SnapSlot PIN.',
     hotel_policies: ['No smoking in rooms', 'Quiet environment for work and study'],
     cancellation_policy: 'Standard SnapSlot hourly cancellation rules.',
+    phone: '+91 522-400-1003',
     is_demo: true,
     rating: 4.9,
     review_count: 28,
@@ -119,6 +138,8 @@ export const INITIAL_HOTELS: Hotel[] = [
     city: 'Lucknow',
     area: 'Alambagh',
     pincode: '226005',
+    latitude: 26.812,
+    longitude: 80.904,
     status: 'approved',
     distance_from_center: '200m from Alambagh Bus Terminal',
     is_couple_friendly: true,
@@ -131,6 +152,7 @@ export const INITIAL_HOTELS: Hotel[] = [
     check_in_instructions: 'Proceed to desk and verify PIN.',
     hotel_policies: ['Government ID required'],
     cancellation_policy: 'Standard policy.',
+    phone: '+91 522-400-1004',
     is_demo: true,
     rating: 4.4,
     review_count: 19,
@@ -146,6 +168,8 @@ export const INITIAL_HOTELS: Hotel[] = [
     city: 'Lucknow',
     area: 'Aliganj',
     pincode: '226024',
+    latitude: 26.89,
+    longitude: 80.943,
     status: 'approved',
     distance_from_center: '150m from Kapoorthala Market',
     is_couple_friendly: false,
@@ -158,9 +182,106 @@ export const INITIAL_HOTELS: Hotel[] = [
     check_in_instructions: 'Present booking code and student ID if applying discount.',
     hotel_policies: ['Strict silence zone', 'No smoking'],
     cancellation_policy: 'Standard SnapSlot cancellation.',
+    phone: '+91 522-400-1005',
     is_demo: true,
     rating: 4.7,
     review_count: 41,
+    created_at: new Date().toISOString()
+  },
+  {
+    id: 'pg-lko-001',
+    host_id: 'usr-host-003',
+    property_type: 'pg',
+    name: 'Scholar Elite PG & Student Co-Living',
+    tagline: 'Quiet, hygienic study stay in Kapoorthala & Aliganj coaching hub',
+    description: 'Premier student PG and hourly study accommodation designed for UPSC, NEET, and JEE candidates. Features high-speed fiber internet, ergonomic study desks, mess dining, power backup, and single or shared rooms.',
+    address: 'B-12 Sector C, Near Kapoorthala Crossing, Aliganj',
+    city: 'Lucknow',
+    area: 'Aliganj',
+    pincode: '226024',
+    latitude: 26.892,
+    longitude: 80.945,
+    status: 'approved',
+    distance_from_center: '100m from Kapoorthala Coaching Hub',
+    is_couple_friendly: false,
+    accepts_local_id: true,
+    pay_at_hotel_available: true,
+    images: [
+      'https://images.unsplash.com/photo-1555854877-bab0e564b8d5?w=900&auto=format&fit=crop&q=80',
+      'https://images.unsplash.com/photo-1598928506311-c55ded91a20c?w=900&auto=format&fit=crop&q=80'
+    ],
+    amenities: ['High-speed Wi-Fi (300 Mbps)', 'Dedicated Study Desk', 'Power Backup', 'Air Conditioning', 'Purified RO Water', 'Mess Meal Options', 'CCTV Security'],
+    check_in_instructions: 'Show your SnapSlot booking code or PIN at reception. Valid Student or Govt ID required.',
+    hotel_policies: ['Strict quiet hours after 22:00', 'No loud music', 'Visitors allowed in lobby only'],
+    cancellation_policy: 'Flexible cancellation as per standard SnapSlot terms.',
+    phone: '+91 522-400-2001',
+    is_demo: true,
+    rating: 4.8,
+    review_count: 67,
+    created_at: new Date().toISOString()
+  },
+  {
+    id: 'pg-lko-002',
+    host_id: 'usr-host-002',
+    property_type: 'pg',
+    name: 'Vibhuti Executive PG & Co-Living Suites',
+    tagline: 'Modern corporate co-living near TCS, High Court & Vibhuti Khand',
+    description: 'Fully furnished, tech-enabled PG stay for IT professionals, consultants, and remote workers. Daily housekeeping, high-speed Wi-Fi, laundry facilities, cafeteria, and private AC rooms.',
+    address: 'Plot C-18, Vibhuti Khand, Near TCS Awadh Campus, Gomti Nagar',
+    city: 'Lucknow',
+    area: 'Gomti Nagar',
+    pincode: '226010',
+    latitude: 26.865,
+    longitude: 81.010,
+    status: 'approved',
+    distance_from_center: '400m from TCS Awadh Park',
+    is_couple_friendly: true,
+    accepts_local_id: true,
+    pay_at_hotel_available: true,
+    images: [
+      'https://images.unsplash.com/photo-1522771739844-6a9f6d5f14af?w=900&auto=format&fit=crop&q=80',
+      'https://images.unsplash.com/photo-1507652313519-d4e9174996dd?w=900&auto=format&fit=crop&q=80'
+    ],
+    amenities: ['High-Speed Fiber Wi-Fi', 'AC & Geyser', 'Work Station', 'Daily Cleaning', 'Washing Machine', 'Cafeteria', '24/7 Security'],
+    check_in_instructions: 'Self check-in kiosk available with your 6-digit SnapSlot PIN.',
+    hotel_policies: ['Professional conduct expected', 'No smoking in rooms'],
+    cancellation_policy: 'Full refund up to 24 hrs prior to check-in.',
+    phone: '+91 522-400-2002',
+    is_demo: true,
+    rating: 4.9,
+    review_count: 48,
+    created_at: new Date().toISOString()
+  },
+  {
+    id: 'pg-lko-003',
+    host_id: 'usr-host-001',
+    property_type: 'pg',
+    name: 'Hazratganj Heritage PG & Transit Rooms',
+    tagline: 'Centrally located safe stay for exams, job interviews & transit',
+    description: 'Safe, gated accommodation in central Hazratganj. Perfect for interview candidates and exam travellers wanting a sound-proof room for 4 to 24 hours.',
+    address: '14 Park Road, Behind Hazratganj Metro Station',
+    city: 'Lucknow',
+    area: 'Hazratganj',
+    pincode: '226001',
+    latitude: 26.848,
+    longitude: 80.944,
+    status: 'approved',
+    distance_from_center: '250m from Hazratganj Metro Gate 2',
+    is_couple_friendly: true,
+    accepts_local_id: true,
+    pay_at_hotel_available: true,
+    images: [
+      'https://images.unsplash.com/photo-1595526114035-0d45ed16cfbf?w=900&auto=format&fit=crop&q=80',
+      'https://images.unsplash.com/photo-1582719478250-c89cae4dc85b?w=900&auto=format&fit=crop&q=80'
+    ],
+    amenities: ['Wi-Fi', 'Hot Water', 'Study Desk', 'Power Backup', 'CCTV Security', 'Filtered Water'],
+    check_in_instructions: 'Show booking PIN at the front gate.',
+    hotel_policies: ['Valid Govt ID required', 'Quiet environment'],
+    cancellation_policy: 'Standard policy.',
+    phone: '+91 522-400-2003',
+    is_demo: true,
+    rating: 4.7,
+    review_count: 36,
     created_at: new Date().toISOString()
   }
 ];
@@ -306,6 +427,78 @@ export const INITIAL_ROOMS: Room[] = [
       hours_6: 749,
       hours_12: 1199,
       hours_24: 1799
+    },
+    total_inventory: 10,
+    is_active: true,
+    created_at: new Date().toISOString()
+  },
+  {
+    id: 'rm-pg-001',
+    hotel_id: 'pg-lko-001',
+    name: 'Single Study Pod Room (AC)',
+    room_type: 'Single PG Room',
+    capacity: 1,
+    bed_type: 'Single Bed',
+    images: [
+      'https://images.unsplash.com/photo-1555854877-bab0e564b8d5?w=900&auto=format&fit=crop&q=80'
+    ],
+    amenities: ['Ergonomic Study Desk', 'Book Rack', 'Split AC', 'Attached Washroom', 'Wi-Fi 300 Mbps'],
+    hourly_rates: {
+      hours_1: 149,
+      hours_2: 199,
+      hours_3: 279,
+      hours_4: 349,
+      hours_6: 499,
+      hours_12: 799,
+      hours_24: 1199
+    },
+    total_inventory: 8,
+    is_active: true,
+    created_at: new Date().toISOString()
+  },
+  {
+    id: 'rm-pg-002',
+    hotel_id: 'pg-lko-002',
+    name: 'Executive Studio PG Suite',
+    room_type: 'Executive Studio',
+    capacity: 2,
+    bed_type: 'Queen Bed',
+    images: [
+      'https://images.unsplash.com/photo-1522771739844-6a9f6d5f14af?w=900&auto=format&fit=crop&q=80'
+    ],
+    amenities: ['Workstation with Monitor Desk', 'High-Speed Wi-Fi', 'AC & Geyser', 'Tea Maker', 'Daily Cleaning'],
+    hourly_rates: {
+      hours_1: 199,
+      hours_2: 299,
+      hours_3: 399,
+      hours_4: 499,
+      hours_6: 699,
+      hours_12: 1099,
+      hours_24: 1699
+    },
+    total_inventory: 6,
+    is_active: true,
+    created_at: new Date().toISOString()
+  },
+  {
+    id: 'rm-pg-003',
+    hotel_id: 'pg-lko-003',
+    name: 'Standard Private Transit Room',
+    room_type: 'Standard Single',
+    capacity: 1,
+    bed_type: 'Single Bed',
+    images: [
+      'https://images.unsplash.com/photo-1595526114035-0d45ed16cfbf?w=900&auto=format&fit=crop&q=80'
+    ],
+    amenities: ['Quiet Room', 'Hot Water', 'Clean Towels', 'Wi-Fi', 'Lockable Wardrobe'],
+    hourly_rates: {
+      hours_1: 129,
+      hours_2: 179,
+      hours_3: 249,
+      hours_4: 299,
+      hours_6: 429,
+      hours_12: 699,
+      hours_24: 999
     },
     total_inventory: 10,
     is_active: true,

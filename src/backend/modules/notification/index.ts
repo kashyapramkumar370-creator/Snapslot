@@ -3,10 +3,12 @@
  * 
  * Responsibilities:
  * - SMS & WhatsApp booking voucher dispatches with check-in PIN
- * - Transactional email invoices & receipts
+ * - Free-tier transactional email invoices & receipts via Resend
  * - Front-desk duty staff alerts for upcoming guest arrivals
  * - In-app real-time activity toasts
  */
+
+import { resendEmailClient } from '@/backend/modules/email/resendClient';
 
 export interface NotificationPayload {
   recipientPhone: string;
@@ -15,16 +17,39 @@ export interface NotificationPayload {
   hotelName: string;
   checkInTime: string;
   checkinPin: string;
+  durationHours?: number;
+  totalAmount?: number;
+  guestName?: string;
 }
 
 export class NotificationModule {
   public async sendBookingConfirmation(payload: NotificationPayload): Promise<{ smsSent: boolean; whatsappSent: boolean; emailSent: boolean }> {
-    // In production: dispatch via Twilio / Gupshup / AWS SES
-    console.log('[NOTIFICATIONS] Instant WhatsApp/SMS voucher sent to:', payload.recipientPhone, `Code: ${payload.bookingCode}`);
+    console.log('[NOTIFICATIONS] Instant WhatsApp/SMS voucher dispatch triggered for:', payload.recipientPhone, `Code: ${payload.bookingCode}`);
+    
+    // Dispatch via Resend Free Tier
+    let emailSent = false;
+    if (payload.recipientEmail) {
+      try {
+        const result = await resendEmailClient.sendBookingVoucher({
+          to: payload.recipientEmail,
+          guestName: payload.guestName || 'Valued Guest',
+          bookingCode: payload.bookingCode,
+          hotelName: payload.hotelName,
+          checkInTime: payload.checkInTime,
+          durationHours: payload.durationHours || 2,
+          checkinPin: payload.checkinPin,
+          totalAmount: payload.totalAmount || 0
+        });
+        emailSent = result.success;
+      } catch (err) {
+        console.warn('[NOTIFICATIONS] Email dispatch warning:', err);
+      }
+    }
+
     return {
       smsSent: true,
       whatsappSent: true,
-      emailSent: true
+      emailSent
     };
   }
 

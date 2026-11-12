@@ -32,7 +32,8 @@ import { Membership } from '@/pages/Membership';
 
 // Fast Express Check-in Scanner
 import { PartnerScanner } from '@/pages/staff/PartnerScanner';
-import { ClerkSync } from '@/components/auth/ClerkSync';
+import { SupabaseAuthSync } from '@/components/auth/SupabaseAuthSync';
+import { SnapSlotChatWidget } from '@/components/chat/SnapSlotChatWidget';
 
 // Host Pages
 import { HostDashboard } from '@/pages/host/HostDashboard';
@@ -47,6 +48,8 @@ import { StaffDashboard, StaffCheckIn } from '@/pages/staff/StaffTerminal';
 // Admin Pages
 import { AdminDashboard } from '@/pages/admin/AdminDashboard';
 import { AdminBookings, AdminUsers, AdminPayments } from '@/pages/admin/AdminPages';
+import { SecretMasterLogin } from '@/pages/admin/SecretMasterLogin';
+import { AutomatedBackendTestSuite } from '@/pages/admin/AutomatedBackendTestSuite';
 
 // Layout wrapper for customer public pages
 const PublicLayout: React.FC<{ children: React.ReactNode }> = ({ children }) => (
@@ -60,7 +63,8 @@ const PublicLayout: React.FC<{ children: React.ReactNode }> = ({ children }) => 
 export const App: React.FC = () => {
   return (
     <BrowserRouter>
-      <ClerkSync />
+      <SupabaseAuthSync />
+      <SnapSlotChatWidget />
       <Routes>
         {/* Customer Public Routes */}
         <Route path="/" element={<PublicLayout><Home /></PublicLayout>} />
@@ -123,6 +127,11 @@ export const App: React.FC = () => {
         <Route path="/staff/dashboard" element={<StaffDashboard />} />
         <Route path="/staff/bookings" element={<StaffDashboard />} />
 
+        {/* Secret Master Super Admin Gateway (Hidden Route) */}
+        <Route path="/snapslot-master-hq" element={<SecretMasterLogin />} />
+        <Route path="/master-hq" element={<SecretMasterLogin />} />
+        <Route path="/ops-console" element={<SecretMasterLogin />} />
+
         {/* Admin Platform Routes */}
         <Route path="/admin" element={<AdminDashboard />} />
         <Route path="/admin/dashboard" element={<AdminDashboard />} />
@@ -130,6 +139,8 @@ export const App: React.FC = () => {
         <Route path="/admin/bookings" element={<AdminBookings />} />
         <Route path="/admin/users" element={<AdminUsers />} />
         <Route path="/admin/payments" element={<AdminPayments />} />
+        <Route path="/admin/test-backend" element={<AutomatedBackendTestSuite />} />
+        <Route path="/system-test" element={<AutomatedBackendTestSuite />} />
 
         {/* 404 Catch-All */}
         <Route path="*" element={<PublicLayout><NotFound /></PublicLayout>} />

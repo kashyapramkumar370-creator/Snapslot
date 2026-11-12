@@ -11,7 +11,7 @@ SnapSlot is a production-engineered, modular monolith platform that connects cus
 ### Prerequisites
 - **Node.js**: v18.0.0 or later (v20+ recommended)
 - **npm**: v9.0.0 or later
-- **PostgreSQL**: v14+ with `btree_gist` and `uuid-ossp` extensions (or Supabase project)
+- **Supabase**: project URL and public anon key; server-only secret for API functions
 
 ### 1. Installation
 ```bash
@@ -29,21 +29,19 @@ cp .env.example .env
 Key environment variables:
 ```ini
 # App Configuration
-VITE_APP_URL=http://localhost:5173
-VITE_API_BASE_URL=http://localhost:5173/api
-
-# Database / Supabase Authority
 VITE_SUPABASE_URL=https://your-project.supabase.co
 VITE_SUPABASE_ANON_KEY=your-anon-key-here
-SUPABASE_SERVICE_ROLE_KEY=your-service-role-key-server-only
+SUPABASE_URL=https://your-project.supabase.co
+SUPABASE_SECRET_KEY=your-server-only-secret-key
 
 # Razorpay Payment Gateway (Indian Payments)
 VITE_RAZORPAY_KEY_ID=rzp_test_your_key_here
 RAZORPAY_KEY_SECRET=your_razorpay_secret_here
 RAZORPAY_WEBHOOK_SECRET=your_webhook_secret_here
 
-# Redis Cache (Optional for dev, required for prod rate-limiting & catalog caching)
-REDIS_URL=redis://localhost:6379
+# Email and chat providers (server-only)
+RESEND_API_KEY=re_your_resend_api_key
+GEMINI_API_KEY=your-chat-provider-api-key
 ```
 
 ### 3. Database Migrations
@@ -54,6 +52,8 @@ Apply PostgreSQL database schema migrations in sequential order:
 2. supabase/migrations/002_rls_and_functions.sql
 3. supabase/migrations/003_real_concurrency_engine_and_full_schema.sql
 4. supabase/migrations/004_security_rls_and_owasp_hardening.sql
+5. supabase/migrations/005_user_app_state_realtime.sql
+6. supabase/migrations/006_partner_ownership_and_privileged_rpc_lockdown.sql
 ```
 
 ### 4. Run Development Server
@@ -77,7 +77,7 @@ npx esbuild src/backend/engine/test-capacity-load.ts --bundle --platform=node --
 
 | Documentation File | Contents |
 | :--- | :--- |
-| **[`ARCHITECTURE.md`](./ARCHITECTURE.md)** | Modular Monolith system architecture, 14 modules, stateless layer, Redis cache-aside, PostgreSQL authority. |
+| **[`ARCHITECTURE.md`](./ARCHITECTURE.md)** | Vercel API, Supabase database/auth, booking flow, Resend email, and chat provider architecture. |
 | **[`DATABASE.md`](./DATABASE.md)** | Full relational data model (29 tables), foreign keys, GiST half-open `[start, end)` intervals, exclusion constraints. |
 | **[`BOOKING_ENGINE.md`](./BOOKING_ENGINE.md)** | Concurrency reservation engine, 7-minute atomic holds, 11 explicit states, late payment reconciliation. |
 | **[`SECUREPASS.md`](./SECUREPASS.md)** | Hotel-only QR check-in architecture, 256-bit cryptographically secure opaque token, zero PII payload, 30s screen wipe. |
@@ -92,5 +92,5 @@ npx esbuild src/backend/engine/test-capacity-load.ts --bundle --platform=node --
 ## 🛡️ Non-Negotiable Core Rules
 1. **Hotel QR Check-in Only**: Study Zone and Gaming Zone bookings never generate QR codes; they use standard reference vouchers (`REF-STD-XXXX` / `REF-GAM-XXXX`).
 2. **Zero PII in QR**: The QR code encodes only an opaque 256-bit cryptographic token or secure verification link. No name, phone, or Aadhaar is ever placed in the QR payload.
-3. **Database as Final Authority**: Frontend state, browser storage, and Redis cache never independently confirm bookings or room availability.
+3. **Database as Final Authority**: Frontend state and browser storage never independently confirm bookings or room availability.
 4. **Physical Verification Mandatory**: The QR scan verifies the booking reservation; hotel reception staff must separately verify the guest's physical government ID according to hotel policy.

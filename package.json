@@ -5,19 +5,17 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
-    "build": "tsc && vite build",
-    "server": "mkdir -p .server && npx esbuild src/backend/server.ts --bundle --platform=node --outfile=.server/server.cjs && node .server/server.cjs",
+    "start": "vite",
+    "build:api": "mkdir -p .server api && npx esbuild src/backend/api/router.ts --bundle --platform=node --format=cjs --outfile=.server/api-router.cjs --alias:@=./src && npx esbuild src/backend/server.ts --bundle --platform=node --format=cjs --outfile=.server/server.cjs --alias:@=./src && cp .server/api-router.cjs api/api-router.cjs",
+    "build": "npm run build:api && tsc && vite build",
+    "server": "npm run build:api && node --env-file=.env .server/server.cjs",
     "test": "mkdir -p .test-cache && npx esbuild src/backend/engine/test-comprehensive-qa.ts --bundle --platform=node --outfile=.test-cache/test-comprehensive-qa.cjs && node .test-cache/test-comprehensive-qa.cjs",
     "test:api": "mkdir -p .test-cache && npx esbuild src/backend/engine/test-backend-api.ts --bundle --platform=node --outfile=.test-cache/test-backend-api.cjs && node .test-cache/test-backend-api.cjs",
     "preview": "vite preview"
   },
   "dependencies": {
-    "@clerk/clerk-react": "^5.61.11",
     "@supabase/supabase-js": "^2.48.1",
-    "@tanstack/react-query": "^5.66.0",
     "clsx": "^2.1.1",
-    "date-fns": "^4.1.0",
-    "firebase": "^13.2.0",
     "lucide-react": "^0.475.0",
     "qrcode": "^1.5.4",
     "react": "^18.3.1",

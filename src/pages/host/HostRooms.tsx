@@ -1,6 +1,6 @@
-import React, { useState } from 'react';
+import React, { useState, useRef } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
-import { BedDouble, Plus, CheckCircle2 } from 'lucide-react';
+import { BedDouble, Plus, CheckCircle2, Upload, Camera, ImageIcon } from 'lucide-react';
 import { useAppStore } from '@/services/store';
 import { formatCurrency } from '@/lib/utils';
 import { DashboardLayout } from '@/components/layout/DashboardLayout';
@@ -97,6 +97,23 @@ export const AddRoom: React.FC = () => {
   const [rate6, setRate6] = useState(999);
   const [rate12, setRate12] = useState(1599);
   const [imageUrl, setImageUrl] = useState('https://images.unsplash.com/photo-1590490360182-c33d57733427?w=900');
+  const roomGalleryRef = useRef<HTMLInputElement>(null);
+  const roomCameraRef = useRef<HTMLInputElement>(null);
+
+  const handleRoomImageUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const files = e.target.files;
+    if (!files || files.length === 0) return;
+    const file = files[0];
+    if (!file.type.startsWith('image/')) return;
+
+    const reader = new FileReader();
+    reader.onload = (event) => {
+      const result = event.target?.result as string;
+      if (result) setImageUrl(result);
+    };
+    reader.readAsDataURL(file);
+    e.target.value = '';
+  };
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -186,9 +203,29 @@ export const AddRoom: React.FC = () => {
             </div>
           </div>
 
-          <div>
-            <label className="block text-xs font-semibold uppercase text-slate-400 mb-1">Photo URL</label>
-            <Input value={imageUrl} onChange={(e) => setImageUrl(e.target.value)} required />
+          {/* Room Photo Upload: Gallery or Camera (No URL required) */}
+          <div className="space-y-2 pt-2 border-t border-[#1E293B]">
+            <label className="block text-xs font-semibold uppercase text-slate-400">Room Photo</label>
+            
+            <input ref={roomGalleryRef} type="file" accept="image/*" className="hidden" onChange={handleRoomImageUpload} />
+            <input ref={roomCameraRef} type="file" accept="image/*" capture="environment" className="hidden" onChange={handleRoomImageUpload} />
+
+            <div className="flex flex-col sm:flex-row items-center gap-4 bg-[#131B2E] p-4 rounded-xl border border-[#1E293B]">
+              <div className="w-28 h-20 rounded-lg overflow-hidden border border-[#1E293B] shrink-0 bg-slate-900">
+                <img src={imageUrl} alt="Room" className="w-full h-full object-cover" />
+              </div>
+              <div className="space-y-1.5 flex-1">
+                <p className="text-xs text-slate-300 font-medium">Select photo from your gallery or capture using camera.</p>
+                <div className="flex gap-2">
+                  <Button type="button" size="sm" variant="secondary" onClick={() => roomGalleryRef.current?.click()} className="text-xs">
+                    <Upload className="w-3.5 h-3.5 mr-1" /> Select from Gallery
+                  </Button>
+                  <Button type="button" size="sm" variant="secondary" onClick={() => roomCameraRef.current?.click()} className="text-xs">
+                    <Camera className="w-3.5 h-3.5 mr-1" /> Camera
+                  </Button>
+                </div>
+              </div>
+            </div>
           </div>
 
           <div className="pt-4 border-t border-[#1E293B] flex justify-end gap-3">

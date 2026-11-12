@@ -15,6 +15,8 @@ export class SharedRepository {
   public holds: BookingHold[] = [];
   public payments: Array<{ id: string; bookingId: string; amountPaise: number; status: string; gatewayRef: string; createdAt: string }> = [];
   public webhookInbox: Set<string> = new Set();
+  /** Local-only fixtures; production authorization always comes from PostgreSQL memberships. */
+  public staffAssignments: Array<{ userId: string; venueId: string; active: boolean }> = [];
 }
 
 export const sharedRepo = new SharedRepository();

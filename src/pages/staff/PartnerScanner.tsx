@@ -132,6 +132,19 @@ export const PartnerScanner: React.FC = () => {
     return token.substring(0, 10) + '••••••••' + token.substring(token.length - 4);
   };
 
+  if (import.meta.env.PROD) {
+    return (
+      <main className="min-h-screen bg-slate-50 flex items-center justify-center p-6">
+        <section className="max-w-xl rounded-2xl border border-amber-200 bg-white p-8 text-center shadow-sm">
+          <h1 className="text-xl font-bold text-slate-900">SecurePass check-in is not live</h1>
+          <p className="mt-3 text-sm leading-6 text-slate-600">
+            The production scanner is disabled until check-in can verify and redeem each pass atomically against the booking database.
+          </p>
+        </section>
+      </main>
+    );
+  }
+
   return (
     <div className="min-h-screen bg-white text-slate-900 py-10 px-4 sm:px-6 lg:px-8">
       <div className="max-w-6xl mx-auto space-y-8">
@@ -435,6 +448,22 @@ export const PartnerScanner: React.FC = () => {
                         {lastScanResult.booking.payment_status === 'paid' ? 'Paid Online ✓' : `Pay at Hotel (Collect ${formatCurrency(lastScanResult.booking.total_amount)})`}
                       </span>
                     </div>
+
+                    {/* Pay at Hotel Immediate Cash Collection Alert */}
+                    {(lastScanResult.booking.payment_id?.startsWith('pay_at_hotel') || lastScanResult.booking.payment_method === 'pay_at_hotel') && (
+                      <div className="p-3 bg-amber-100/90 border-2 border-amber-400 rounded-xl space-y-1 text-amber-950">
+                        <div className="flex items-center gap-1.5 text-xs font-black text-amber-900">
+                          <AlertCircle className="w-4 h-4 text-amber-700 shrink-0" />
+                          <span>PAY AT HOTEL: COLLECT CASH AT DESK</span>
+                        </div>
+                        <div className="text-base font-black text-amber-900">
+                          Collect {formatCurrency(lastScanResult.booking.total_amount)}
+                        </div>
+                        <p className="text-[10px] text-amber-800 font-medium">
+                          SnapSlot 15% Commission ({formatCurrency(Math.round(lastScanResult.booking.room_price * 0.15))}) recorded to partner ledger.
+                        </p>
+                      </div>
+                    )}
 
                     <div className="flex justify-between border-b border-slate-100 pb-2">
                       <span className="text-slate-500">Masked Token Hash:</span>

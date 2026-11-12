@@ -16,6 +16,7 @@ import {
   generatePin 
 } from '@/lib/utils';
 import { sharedRepo as repo } from '@/services/repo/sharedRepo';
+import { loadCloudState, saveCloudState, watchCloudState, CloudAppState } from '@/services/cloudState';
 
 // Web Audio API instant chime synthesizer for fast QR validation
 export function playScanSound(type: 'success' | 'error') {
@@ -54,7 +55,8 @@ interface AppState {
   currentUser: Profile | null;
   setCurrentUser: (user: Profile | null) => void;
   registeredUsers: Profile[];
-  loginUser: (email: string, password: string, role: 'customer' | 'host') => { success: boolean; error?: string };
+  loginUser: (email: string, password: string, role: 'customer' | 'host' | 'admin') => { success: boolean; error?: string; notFound?: boolean };
+  registerUser: (params: { name: string; email: string; phone: string; role: 'customer' | 'host'; hotelName?: string }) => { success: boolean; user?: Profile; error?: string };
   logout: () => void;
   
   // Data entities
@@ -124,9 +126,18 @@ interface AppState {
     booking?: Booking;
     error?: string;
   };
+  updateBookingStatus: (bookingId: string, status: Booking['status']) => {
+    success: boolean;
+    error?: string;
+  };
+  markCashCollected: (bookingId: string) => {
+    success: boolean;
+    error?: string;
+  };
   
-  // Host methods
-  addHotel: (hotel: Omit<Hotel, 'id' | 'created_at' | 'rating' | 'review_count' | 'status'>) => void;
+  // Host & Admin methods
+  addHotel: (hotel: Omit<Hotel, 'id' | 'created_at' | 'rating' | 'review_count' | 'status'> & { status?: Hotel['status'] }) => Hotel;
+  deleteHotel: (id: string) => void;
   updateHotel: (id: string, updates: Partial<Hotel>) => void;
   addRoom: (room: Omit<Room, 'id' | 'created_at'>) => void;
   updateRoom: (id: string, updates: Partial<Room>) => void;
@@ -143,6 +154,8 @@ interface AppState {
 
 // LocalStorage Persistence Keys
 const STORAGE_KEY = 'snapslot_state_v3';
+let stopWatchingCloudState: (() => void) | null = null;
+let activeCloudOwnerId: string | null = null;
 
 // Clean up any legacy pre-authenticated sessions from earlier testing
 try {
@@ -161,7 +174,7 @@ function loadPersistedState() {
     if (raw) {
       const parsed = JSON.parse(raw);
       // Ensure demo accounts are NEVER auto-logged in
-      if (parsed.currentUser?.id === 'usr-customer-001' || parsed.currentUser?.id === 'usr-host-001' || parsed.currentUser?.id === 'usr-admin-001') {
+      if (parsed.currentUser?.is_demo || parsed.currentUser?.id === 'usr-customer-001' || parsed.currentUser?.id === 'usr-host-001' || parsed.currentUser?.id === 'usr-admin-001') {
         parsed.currentUser = null;
       }
       return parsed;
@@ -172,35 +185,67 @@ function loadPersistedState() {
   return null;
 }
 
-function saveState(state: any) {
+/** Never let a corrupted/empty local snapshot wipe the public catalog. */
+function resolveCatalog(saved: any): { hotels: Hotel[]; rooms: Room[] } {
+  const hotels = Array.isArray(saved?.hotels) && saved.hotels.length > 0 ? saved.hotels : INITIAL_HOTELS;
+  const rooms = Array.isArray(saved?.rooms) && saved.rooms.length > 0 ? saved.rooms : INITIAL_ROOMS;
+  return { hotels, rooms };
+}
+
+function saveState(state: any, syncCloud = true) {
+  const catalog = resolveCatalog(state);
+  const snapshot = {
+    hotels: catalog.hotels,
+    rooms: catalog.rooms,
+    bookings: state.bookings,
+    bookingHolds: state.bookingHolds,
+    reviews: state.reviews,
+    currentUser: state.currentUser,
+    studySpaces: state.studySpaces,
+    gamingVenues: state.gamingVenues,
+    luggageFacilities: state.luggageFacilities,
+    supportTickets: state.supportTickets,
+    scanLogs: state.scanLogs
+  };
   try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify({
-      hotels: state.hotels,
-      rooms: state.rooms,
-      bookings: state.bookings,
-      bookingHolds: state.bookingHolds,
-      reviews: state.reviews,
-      currentUser: state.currentUser,
-      registeredUsers: state.registeredUsers
-    }));
+    if (typeof window !== 'undefined') localStorage.setItem(STORAGE_KEY, JSON.stringify({ ...snapshot, registeredUsers: state.registeredUsers }));
   } catch (e) {
     // ignore
+  }
+  if (syncCloud && state.currentUser?.id && state.currentUser.id === activeCloudOwnerId) {
+    void saveCloudState(state.currentUser.id, snapshot);
   }
 }
 
 const saved = loadPersistedState();
+const bootCatalog = resolveCatalog(saved);
 
-if (saved?.hotels) repo.hotels = saved.hotels;
-if (saved?.rooms) repo.rooms = saved.rooms;
+// Heal browsers that previously persisted an empty hotel/room catalog.
+if (typeof window !== 'undefined' && saved && (!saved.hotels?.length || !saved.rooms?.length)) {
+  try {
+    localStorage.setItem(
+      STORAGE_KEY,
+      JSON.stringify({ ...saved, hotels: bootCatalog.hotels, rooms: bootCatalog.rooms })
+    );
+  } catch {
+    // ignore
+  }
+}
+
+repo.hotels = bootCatalog.hotels;
+repo.rooms = bootCatalog.rooms;
 if (saved?.bookings) repo.bookings = saved.bookings;
 if (saved?.bookingHolds) repo.holds = saved.bookingHolds;
 if (saved?.registeredUsers) repo.profiles = saved.registeredUsers;
 
 export const useAppStore = create<AppState>((set, get) => ({
   currentUser: null, // ALWAYS START WITH NO USER LOGGED IN! Clean guest state by default
-  registeredUsers: saved?.registeredUsers ?? INITIAL_PROFILES,
+  registeredUsers: saved?.registeredUsers ?? (import.meta.env.PROD ? [] : INITIAL_PROFILES),
   setCurrentUser: (user) => {
     if (!user) {
+      activeCloudOwnerId = null;
+      stopWatchingCloudState?.();
+      stopWatchingCloudState = null;
       set({ currentUser: null });
       saveState({ ...get(), currentUser: null });
       return;
@@ -209,57 +254,102 @@ export const useAppStore = create<AppState>((set, get) => ({
     const updatedUsers = registeredUsers.some(u => u.id === user.id)
       ? registeredUsers.map(u => u.id === user.id ? user : u)
       : [...registeredUsers, user];
-      
+
+    if (user.is_demo) {
+      activeCloudOwnerId = null;
+      stopWatchingCloudState?.();
+      stopWatchingCloudState = null;
+      repo.profiles = updatedUsers;
+      set({ currentUser: user, registeredUsers: updatedUsers });
+      saveState({ ...get(), currentUser: user, registeredUsers: updatedUsers }, false);
+      return;
+    }
+
+    activeCloudOwnerId = user.id;
+    stopWatchingCloudState?.();
     set({ currentUser: user, registeredUsers: updatedUsers });
-    saveState({ ...get(), currentUser: user, registeredUsers: updatedUsers });
+
+    // Cloud snapshot is a per-user cache — never treat it as inventory authority.
+    const applyCloudSnapshot = (payload: CloudAppState) => {
+      if (activeCloudOwnerId !== user.id) return;
+      // Never let cloud overwrite the public catalog with empty / private drafts.
+      const allowedFields = ['bookings', 'bookingHolds', 'reviews', 'supportTickets', 'scanLogs'];
+      const updates: Partial<AppState> = {};
+      for (const key of allowedFields) {
+        if (Array.isArray(payload[key])) (updates as Record<string, unknown>)[key] = payload[key];
+      }
+      const next = { ...get(), ...updates, currentUser: user, registeredUsers: updatedUsers };
+      if (Array.isArray(updates.bookings)) repo.bookings = updates.bookings as Booking[];
+      if (Array.isArray(updates.bookingHolds)) repo.holds = updates.bookingHolds as BookingHold[];
+      set(next);
+      saveState(next, false);
+    };
+
+    void loadCloudState(user.id).then((payload) => {
+      if (activeCloudOwnerId !== user.id) return;
+      if (payload) applyCloudSnapshot(payload);
+      else saveState({ ...get(), currentUser: user, registeredUsers: updatedUsers });
+      stopWatchingCloudState = watchCloudState(user.id, applyCloudSnapshot);
+    });
   },
 
   loginUser: (email, password, role) => {
     const { registeredUsers } = get();
     const cleanEmail = email.trim().toLowerCase();
-
-    // Check existing registered users
     const match = registeredUsers.find(
-      u => u.email.toLowerCase() === cleanEmail && (u.role === role || u.role === 'admin')
+      user => user.email.toLowerCase() === cleanEmail && (user.role === role || user.role === 'admin')
     );
 
-    if (match) {
+    if (!match) {
+      return { 
+        success: false, 
+        notFound: true, 
+        error: 'No account found with this email. Please create an account first.' 
+      };
+    }
+
+    if (password && password.length >= 4) {
       set({ currentUser: match });
       saveState({ ...get(), currentUser: match });
       return { success: true };
     }
 
-    // If new user enters valid email & password, create their account
-    if (cleanEmail && password.length >= 4) {
-      const newProfile: Profile = {
-        id: 'usr-' + Math.random().toString(36).substring(2, 9),
-        email: cleanEmail,
-        full_name: cleanEmail.split('@')[0].replace('.', ' '),
-        phone: '+91 98765 00000',
-        role: role,
-        city: 'Lucknow',
-        wallet_balance: 0,
-        id_verified: false,
-        created_at: new Date().toISOString()
-      };
-      const updatedList = [...registeredUsers, newProfile];
-      // Sync with backend repo
-      repo.profiles = updatedList;
-      set({ currentUser: newProfile, registeredUsers: updatedList });
-      saveState({ ...get(), currentUser: newProfile, registeredUsers: updatedList });
-      return { success: true };
+    return { success: false, error: 'Incorrect password. Password must be at least 4 characters.' };
+  },
+
+  registerUser: ({ name, email, phone, role, hotelName }) => {
+    const { registeredUsers } = get();
+    const cleanEmail = email.trim().toLowerCase();
+    const existing = registeredUsers.find(u => u.email.toLowerCase() === cleanEmail);
+    if (existing) {
+      return { success: false, error: 'An account with this email address already exists. Please sign in.' };
     }
 
-    return { success: false, error: 'Invalid credentials. Password must be at least 4 characters.' };
+    const newProfile: Profile = {
+      id: 'usr-' + Math.random().toString(36).substring(2, 9),
+      email: cleanEmail,
+      full_name: role === 'host' && hotelName ? `${name} (${hotelName})` : name,
+      phone: phone || '+91 98765 00000',
+      role,
+      city: 'Lucknow',
+      wallet_balance: 0,
+      id_verified: false,
+      created_at: new Date().toISOString()
+    };
+
+    const updatedUsers = [...registeredUsers, newProfile];
+    repo.profiles = updatedUsers;
+    set({ currentUser: newProfile, registeredUsers: updatedUsers });
+    saveState({ ...get(), currentUser: newProfile, registeredUsers: updatedUsers });
+    return { success: true, user: newProfile };
   },
 
-  logout: () => {
-    set({ currentUser: null });
-    saveState({ ...get(), currentUser: null });
-  },
+  logout: () => get().setCurrentUser(null),
 
-  hotels: saved?.hotels ?? INITIAL_HOTELS,
-  rooms: saved?.rooms ?? INITIAL_ROOMS,
+  // Catalog inventory stays visible in production for discovery.
+  // Mutating booking/check-in/payment flows remain blocked until durable backend is live.
+  hotels: bootCatalog.hotels,
+  rooms: bootCatalog.rooms,
   studySpaces: INITIAL_STUDY_SPACES,
   gamingVenues: INITIAL_GAMING_VENUES,
   luggageFacilities: INITIAL_LUGGAGE_FACILITIES,
@@ -267,7 +357,7 @@ export const useAppStore = create<AppState>((set, get) => ({
   bookingHolds: saved?.bookingHolds ?? [],
   reviews: saved?.reviews ?? [],
   scanLogs: [],
-  supportTickets: [
+  supportTickets: saved?.supportTickets ?? [
     {
       id: 'tkt-001',
       ticket_number: 'TCK-8812',
@@ -349,7 +439,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       check_in_date: date,
       check_in_time: time,
       duration_hours: duration,
-      expires_at: new Date(Date.now() + 10 * 60 * 1000).toISOString(), // 10 min hold
+      expires_at: new Date(Date.now() + 10 * 60 * 1000).toISOString(), // 10-minute exclusive hold
       created_at: new Date().toISOString()
     };
 
@@ -776,11 +866,55 @@ export const useAppStore = create<AppState>((set, get) => ({
     return { success: true, booking: updated };
   },
 
+  updateBookingStatus: (bookingId, status) => {
+    const { bookings } = get();
+    const booking = bookings.find(b => b.id === bookingId);
+    if (!booking) return { success: false, error: 'Booking not found' };
+
+    const updated: Booking = {
+      ...booking,
+      status,
+      ...(status === 'checked_in' ? { check_in_timestamp: new Date().toISOString() } : {}),
+      ...(status === 'checked_out' ? { check_out_timestamp: new Date().toISOString() } : {})
+    };
+
+    set(state => {
+      const nextBookings = state.bookings.map(b => b.id === bookingId ? updated : b);
+      const next = { ...state, bookings: nextBookings };
+      repo.bookings = nextBookings;
+      saveState(next);
+      return next;
+    });
+
+    return { success: true };
+  },
+
+  markCashCollected: (bookingId) => {
+    const { bookings } = get();
+    const booking = bookings.find(b => b.id === bookingId);
+    if (!booking) return { success: false, error: 'Booking not found' };
+
+    const updated: Booking = {
+      ...booking,
+      payment_status: 'paid'
+    };
+
+    set(state => {
+      const nextBookings = state.bookings.map(b => b.id === bookingId ? updated : b);
+      const next = { ...state, bookings: nextBookings };
+      repo.bookings = nextBookings;
+      saveState(next);
+      return next;
+    });
+
+    return { success: true };
+  },
+
   addHotel: (hotelData) => {
     const newHotel: Hotel = {
       ...hotelData,
       id: 'htl-' + Math.random().toString(36).substring(2, 9),
-      status: 'pending', // Pending admin approval per spec
+      status: (hotelData as any).status || 'pending', // Defaults to pending unless explicitly approved by owner
       rating: 5.0,
       review_count: 0,
       created_at: new Date().toISOString()
@@ -790,6 +924,20 @@ export const useAppStore = create<AppState>((set, get) => ({
       const next = { ...state, hotels: [newHotel, ...state.hotels] };
       // Sync with backend repo
       repo.hotels = next.hotels;
+      saveState(next);
+      return next;
+    });
+
+    return newHotel;
+  },
+
+  deleteHotel: (id) => {
+    set(state => {
+      const nextHotels = state.hotels.filter(h => h.id !== id);
+      const nextRooms = state.rooms.filter(r => r.hotel_id !== id);
+      const next = { ...state, hotels: nextHotels, rooms: nextRooms };
+      repo.hotels = nextHotels;
+      repo.rooms = nextRooms;
       saveState(next);
       return next;
     });

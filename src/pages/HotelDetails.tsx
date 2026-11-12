@@ -9,20 +9,33 @@ import { formatCurrency, calculateCheckoutTime } from '@/lib/utils';
 import { Button } from '@/components/ui/Button';
 import { Badge } from '@/components/ui/Badge';
 import { BookingDuration } from '@/types';
+import { AuthRequiredModal } from '@/components/auth/AuthRequiredModal';
+import { OpenStreetMap } from '@/components/common/OpenStreetMap';
 
 export const HotelDetails: React.FC = () => {
   const { id } = useParams<{ id: string }>();
   const navigate = useNavigate();
-  const { hotels, rooms, searchFilters, createBookingHold } = useAppStore();
+  const { hotels, rooms, bookings, currentUser, searchFilters, createBookingHold } = useAppStore();
 
   const hotel = hotels.find(h => h.id === id);
   const hotelRooms = rooms.filter(r => r.hotel_id === id && r.is_active);
+  const safeImages = hotel?.images && hotel.images.length > 0 
+    ? hotel.images 
+    : ['https://images.unsplash.com/photo-1566665797739-1674de7a421a?w=900&auto=format&fit=crop&q=80'];
+
+  // Check if the current user has a confirmed/checked_in booking for this hotel
+  const hasConfirmedBooking = currentUser && bookings.some(
+    b => b.hotel_id === id && b.user_id === currentUser.id && 
+    (b.status === 'confirmed' || b.status === 'checked_in')
+  );
 
   const [selectedDuration, setSelectedDuration] = useState<BookingDuration>(searchFilters.duration || 4);
   const [checkInDate, setCheckInDate] = useState(searchFilters.date || new Date().toISOString().split('T')[0]);
   const [checkInTime, setCheckInTime] = useState(searchFilters.time || '12:00');
   const [activeImageIdx, setActiveImageIdx] = useState(0);
   const [holdError, setHoldError] = useState<string | null>(null);
+  const [isAuthModalOpen, setIsAuthModalOpen] = useState(false);
+  const [pendingRoomId, setPendingRoomId] = useState<string | null>(null);
 
   if (!hotel) {
     return (
@@ -36,7 +49,7 @@ export const HotelDetails: React.FC = () => {
     );
   }
 
-  const handleBookRoom = (roomId: string) => {
+  const executeBooking = (roomId: string) => {
     setHoldError(null);
     const result = createBookingHold(roomId, checkInDate, checkInTime, selectedDuration);
     if (!result.success) {
@@ -45,6 +58,25 @@ export const HotelDetails: React.FC = () => {
     }
 
     navigate(`/checkout/${result.hold?.id}`);
+  };
+
+  const handleBookRoom = (roomId: string) => {
+    // Top-tier feature: If user is not logged in, show "Login First" modal before booking!
+    if (!currentUser) {
+      setPendingRoomId(roomId);
+      setIsAuthModalOpen(true);
+      return;
+    }
+
+    executeBooking(roomId);
+  };
+
+  const handleAuthSuccess = () => {
+    setIsAuthModalOpen(false);
+    if (pendingRoomId) {
+      executeBooking(pendingRoomId);
+      setPendingRoomId(null);
+    }
   };
 
   return (
@@ -69,10 +101,23 @@ export const HotelDetails: React.FC = () => {
               </span>
             </div>
             <h1 className="text-3xl sm:text-4xl font-extrabold text-slate-900 mb-2">{hotel.name}</h1>
-            <p className="text-sm text-slate-600 flex items-center gap-1.5 font-medium">
-              <MapPin className="w-4 h-4 text-blue-600 shrink-0" />
-              {hotel.address}, {hotel.city} - {hotel.pincode}
-            </p>
+            {hasConfirmedBooking ? (
+              <p className="text-sm text-slate-600 flex items-center gap-1.5 font-medium">
+                <MapPin className="w-4 h-4 text-blue-600 shrink-0" />
+                {hotel.address}, {hotel.city} - {hotel.pincode}
+                {hotel.phone && (
+                  <span className="ml-3 text-slate-500">📞 {hotel.phone}</span>
+                )}
+              </p>
+            ) : (
+              <p className="text-sm text-slate-500 flex items-center gap-1.5 font-medium italic">
+                <MapPin className="w-4 h-4 text-slate-400 shrink-0" />
+                <span>📍 {hotel.area}, {hotel.city}</span>
+                <span className="ml-2 text-xs bg-blue-50 text-blue-600 px-2 py-0.5 rounded-full border border-blue-200 font-bold not-italic">
+                  🔒 Book to unlock full address & contact
+                </span>
+              </p>
+            )}
           </div>
 
           <div className="flex items-center gap-3 self-start">
@@ -90,13 +135,13 @@ export const HotelDetails: React.FC = () => {
         <div className="grid grid-cols-1 md:grid-cols-3 gap-4 mb-10">
           <div className="md:col-span-2 h-[340px] sm:h-[440px] rounded-3xl overflow-hidden bg-slate-100 shadow-sm border border-slate-200">
             <img 
-              src={hotel.images[activeImageIdx] || hotel.images[0]} 
+              src={safeImages[activeImageIdx] || safeImages[0]} 
               alt={hotel.name} 
               className="w-full h-full object-cover"
             />
           </div>
           <div className="flex md:flex-col gap-3 overflow-x-auto md:overflow-y-auto max-h-[440px]">
-            {hotel.images.map((img, idx) => (
+            {safeImages.map((img, idx) => (
               <button
                 key={idx}
                 onClick={() => setActiveImageIdx(idx)}
@@ -145,6 +190,17 @@ export const HotelDetails: React.FC = () => {
                 ))}
               </div>
             </section>
+
+            {/* Location & Live Directions: Smoothly appears once booking is confirmed */}
+            {hasConfirmedBooking && (
+              <OpenStreetMap
+                latitude={hotel.latitude}
+                longitude={hotel.longitude}
+                name={hotel.name}
+                address={hotel.address}
+                unlocked={true}
+              />
+            )}
 
             {/* Rooms */}
             <section className="space-y-6">
@@ -197,22 +253,25 @@ export const HotelDetails: React.FC = () => {
 
                           {/* Rate matrix */}
                           <div className="grid grid-cols-4 gap-2 mb-4 bg-slate-50 p-2 rounded-2xl border border-slate-100">
-                            {([2, 4, 6, 12] as const).map(d => (
-                              <button
-                                key={d}
-                                onClick={() => setSelectedDuration(d)}
-                                className={`text-center py-1.5 px-2 rounded-xl text-xs font-bold transition-colors ${
-                                  selectedDuration === d 
-                                    ? 'bg-blue-600 text-white shadow-sm' 
-                                    : 'text-slate-600 hover:bg-slate-200'
-                                }`}
-                              >
-                                <div>{d}h</div>
-                                <div className="text-[10px] opacity-80">
-                                  ₹{room.hourly_rates[`hours_${d}`]}
-                                </div>
-                              </button>
-                            ))}
+                            {([2, 4, 6, 12] as const).map(d => {
+                              const slotPrice = room.hourly_rates[`hours_${d}`] || Math.round((currentRate / selectedDuration) * d);
+                              return (
+                                <button
+                                  key={d}
+                                  onClick={() => setSelectedDuration(d)}
+                                  className={`text-center py-2 px-2 rounded-xl text-xs font-bold transition-all ${
+                                    selectedDuration === d 
+                                      ? 'bg-blue-600 text-white shadow-sm' 
+                                      : 'text-slate-600 hover:bg-slate-200'
+                                  }`}
+                                >
+                                  <div>{d}h</div>
+                                  <div className="text-[10px] opacity-80 mt-0.5">
+                                    ₹{slotPrice}
+                                  </div>
+                                </button>
+                              );
+                            })}
                           </div>
                         </div>
 
@@ -275,7 +334,7 @@ export const HotelDetails: React.FC = () => {
                 </div>
 
                 <div>
-                  <label className="block text-xs font-bold uppercase text-slate-600 mb-1">
+                  <label className="block text-xs font-bold uppercase text-slate-600 mb-1.5">
                     Stay Duration
                   </label>
                   <div className="grid grid-cols-4 gap-1.5">
@@ -283,10 +342,10 @@ export const HotelDetails: React.FC = () => {
                       <button
                         key={d}
                         onClick={() => setSelectedDuration(d)}
-                        className={`py-2 px-1 rounded-xl text-xs font-bold border text-center transition-colors ${
+                        className={`py-2 px-1 rounded-xl text-xs font-bold border text-center transition-all ${
                           selectedDuration === d
-                            ? 'bg-blue-600 border-blue-600 text-white shadow-sm'
-                            : 'bg-white border-slate-200 text-slate-700 hover:border-slate-300'
+                            ? 'bg-blue-600 border-blue-600 text-white shadow-sm scale-[1.02]'
+                            : 'bg-white border-slate-200 text-slate-700 hover:border-slate-300 hover:bg-slate-50'
                         }`}
                       >
                         {d === 24 ? '24h Full' : `${d}h`}
@@ -319,6 +378,15 @@ export const HotelDetails: React.FC = () => {
             </div>
           </div>
         </div>
+
+        {/* Auth Required Modal - "Login First" like top travel portals */}
+        <AuthRequiredModal
+          isOpen={isAuthModalOpen}
+          onClose={() => setIsAuthModalOpen(false)}
+          onSuccess={handleAuthSuccess}
+          title="Sign in to Lock Your Room"
+          subtitle={`Please log in or create an account to reserve your room at ${hotel.name}.`}
+        />
       </div>
     </div>
   );

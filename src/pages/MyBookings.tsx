@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { 
-  KeyRound, ArrowRight 
+  KeyRound, ArrowRight, MapPin, Phone, Navigation 
 } from 'lucide-react';
 import { useAppStore } from '@/services/store';
 import { formatCurrency, calculateCancellationRefund } from '@/lib/utils';
@@ -176,6 +176,38 @@ export const MyBookings: React.FC = () => {
                       </div>
                     </div>
                   </div>
+
+                  {/* Hotel Contact & Directions — visible only after booking */}
+                  {(b.status === 'confirmed' || b.status === 'checked_in') && b.hotel && (
+                    <div className="p-4 bg-blue-50 border border-blue-200 rounded-2xl space-y-2">
+                      <span className="text-[10px] font-bold uppercase tracking-wider text-blue-600 block">
+                        🔓 Hotel Contact & Directions (Unlocked)
+                      </span>
+                      <div className="flex flex-col sm:flex-row sm:items-center gap-3 text-xs">
+                        <div className="flex items-center gap-1.5 text-slate-700 font-medium">
+                          <MapPin className="w-3.5 h-3.5 text-blue-600 shrink-0" />
+                          <span>{b.hotel.address}, {b.hotel.area}, {b.hotel.city} - {b.hotel.pincode}</span>
+                        </div>
+                        {b.hotel.phone && (
+                          <a href={`tel:${b.hotel.phone}`} className="flex items-center gap-1.5 text-blue-700 font-bold hover:underline">
+                            <Phone className="w-3.5 h-3.5" />
+                            <span>{b.hotel.phone}</span>
+                          </a>
+                        )}
+                      </div>
+                      {b.hotel.latitude && b.hotel.longitude && (
+                        <a
+                          href={`https://www.google.com/maps/dir/?api=1&destination=${b.hotel.latitude},${b.hotel.longitude}`}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="inline-flex items-center gap-1.5 text-xs font-bold text-emerald-700 hover:text-emerald-900 bg-emerald-50 px-3 py-1.5 rounded-xl border border-emerald-200"
+                        >
+                          <Navigation className="w-3.5 h-3.5" />
+                          Get Directions on Google Maps →
+                        </a>
+                      )}
+                    </div>
+                  )}
 
                   <div className="pt-4 border-t border-slate-100 flex flex-wrap items-center justify-between gap-3">
                     <div className="flex items-center gap-4">

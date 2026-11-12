@@ -13853,6 +13853,100 @@ var ConcurrencyReservationEngine = class _ConcurrencyReservationEngine {
 };
 var reservationEngine = ConcurrencyReservationEngine.getInstance();
 
+// src/backend/db/index.ts
+function supabaseServerConfig() {
+  const url = process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL;
+  const key = process.env.SUPABASE_SECRET_KEY || process.env.SUPABASE_SERVICE_ROLE_KEY;
+  return url && key ? { url: url.replace(/\/$/, ""), key, isSecretKey: key.startsWith("sb_secret_") } : null;
+}
+var PrimaryDatabase = class _PrimaryDatabase {
+  static instance;
+  constructor() {
+  }
+  static getInstance() {
+    if (!_PrimaryDatabase.instance) {
+      _PrimaryDatabase.instance = new _PrimaryDatabase();
+    }
+    return _PrimaryDatabase.instance;
+  }
+  /**
+   * RPC transactions execute inside PostgreSQL. This compatibility method is
+   * deliberately not presented as an ACID transaction; callers must use a
+   * database function for each atomic workflow.
+   */
+  async beginTransaction() {
+    throw new Error("Client-side transaction contexts are unsupported. Use db.rpc() with an atomic PostgreSQL function.");
+  }
+  /** Call one PostgreSQL function through Supabase PostgREST using server-only credentials. */
+  async rpc(functionName, args) {
+    const config = supabaseServerConfig();
+    if (!config) throw new Error("Supabase server credentials are not configured.");
+    if (!/^[a-z][a-z0-9_]{0,62}$/i.test(functionName)) throw new Error("Invalid database function name.");
+    const headers = {
+      apikey: config.key,
+      "Content-Type": "application/json",
+      Accept: "application/json"
+    };
+    if (!config.isSecretKey) headers.Authorization = `Bearer ${config.key}`;
+    const response = await fetch(`${config.url}/rest/v1/rpc/${functionName}`, {
+      method: "POST",
+      headers,
+      body: JSON.stringify(args),
+      signal: AbortSignal.timeout(1e4)
+    });
+    if (!response.ok) {
+      throw new Error(`Database RPC ${functionName} failed with status ${response.status}.`);
+    }
+    return await response.json();
+  }
+  /** Fail-closed venue membership check for API handlers using verified Auth IDs. */
+  async canUserAccessVenue(userId, venueId, allowStaff = true) {
+    if (!/^[0-9a-f]{8}-[0-9a-f-]{27}$/i.test(userId) || !/^[0-9a-f]{8}-[0-9a-f-]{27}$/i.test(venueId)) return false;
+    try {
+      return await this.rpc("can_user_access_venue", {
+        p_user_id: userId,
+        p_venue_id: venueId,
+        p_allow_staff: allowStaff
+      });
+    } catch {
+      return false;
+    }
+  }
+  async getUserRoles(userId) {
+    if (!/^[0-9a-f]{8}-[0-9a-f-]{27}$/i.test(userId)) return [];
+    try {
+      const roles = await this.rpc("get_user_roles_for_api", { p_user_id: userId });
+      return Array.isArray(roles) ? roles.filter((role) => ["customer", "partner_host", "partner_staff", "admin"].includes(role)) : [];
+    } catch {
+      return [];
+    }
+  }
+  /**
+   * Health check for PostgreSQL connection pool
+   */
+  async healthCheck() {
+    const config = supabaseServerConfig();
+    if (!config) return { status: "degraded", latencyMs: 0, poolSize: 0 };
+    const start = performance.now();
+    try {
+      const response = await fetch(`${config.url}/rest/v1/user_app_state?select=user_id&limit=1`, {
+        method: "GET",
+        // New sb_secret keys are opaque API keys, not JWTs: send them via apikey only.
+        headers: { apikey: config.key },
+        signal: AbortSignal.timeout(5e3)
+      });
+      return {
+        status: response.ok ? "healthy" : "degraded",
+        latencyMs: Math.max(1, Math.round(performance.now() - start)),
+        poolSize: 0
+      };
+    } catch {
+      return { status: "degraded", latencyMs: Math.max(1, Math.round(performance.now() - start)), poolSize: 0 };
+    }
+  }
+};
+var db = PrimaryDatabase.getInstance();
+
 // src/backend/modules/pricing/index.ts
 var PricingModule = class {
   calculatePrice(room, durationHours, couponCode, walletCoinsToRedeem = 0) {
@@ -21982,7 +22076,14 @@ function shouldShowDeprecationWarning() {
 if (shouldShowDeprecationWarning()) console.warn("\u26A0\uFE0F  Node.js 18 and below are deprecated and will no longer be supported in future versions of @supabase/supabase-js. Please upgrade to Node.js 20 or later. For more information, visit: https://github.com/orgs/supabase/discussions/37217");
 
 // src/lib/supabase.ts
-var metaEnv = typeof process !== "undefined" && process.env ? process.env : globalThis.importMetaEnv || {};
+var viteEnv = {};
+try {
+  const getEnv = new Function('return typeof import.meta !== "undefined" ? import.meta.env : undefined');
+  const env = getEnv();
+  if (env) viteEnv = env;
+} catch {
+}
+var metaEnv = typeof process !== "undefined" && process.env ? { ...viteEnv, ...process.env } : { ...globalThis.importMetaEnv || {}, ...viteEnv };
 var supabaseUrl = metaEnv.VITE_SUPABASE_URL || "https://demo-snapslot.supabase.co";
 var supabaseAnonKey = metaEnv.VITE_SUPABASE_ANON_KEY || "demo-anon-key";
 var isBrowser = typeof window !== "undefined";
@@ -22005,6 +22106,8 @@ var INITIAL_HOTELS = [
     city: "Lucknow",
     area: "Hazratganj",
     pincode: "226001",
+    latitude: 26.8505,
+    longitude: 80.9462,
     status: "approved",
     distance_from_center: "0.6 km from Hazratganj Metro",
     is_couple_friendly: true,
@@ -22019,6 +22122,7 @@ var INITIAL_HOTELS = [
     check_in_instructions: "Present your booking QR code or 6-digit PIN at the front desk. Government ID required.",
     hotel_policies: ["Couples allowed with valid ID", "Quiet hours observed 22:00-07:00", "No smoking in rooms"],
     cancellation_policy: "Full refund up to 24 hrs prior to check-in. Tiered policy applies within 24 hrs.",
+    phone: "+91 522-400-1001",
     is_demo: true,
     rating: 4.8,
     review_count: 34,
@@ -22034,6 +22138,8 @@ var INITIAL_HOTELS = [
     city: "Lucknow",
     area: "Charbagh",
     pincode: "226004",
+    latitude: 26.8322,
+    longitude: 80.9216,
     status: "approved",
     distance_from_center: "350m from Charbagh Station Platform 1",
     is_couple_friendly: true,
@@ -22047,6 +22153,7 @@ var INITIAL_HOTELS = [
     check_in_instructions: "Express check-in via SnapSlot QR code. Show PIN to duty manager.",
     hotel_policies: ["Valid Government ID mandatory", "Visitors not permitted in rooms"],
     cancellation_policy: "Flexible hourly cancellation as per standard SnapSlot terms.",
+    phone: "+91 522-400-1002",
     is_demo: true,
     rating: 4.6,
     review_count: 52,
@@ -22062,6 +22169,8 @@ var INITIAL_HOTELS = [
     city: "Lucknow",
     area: "Gomti Nagar",
     pincode: "226010",
+    latitude: 26.863,
+    longitude: 81.007,
     status: "approved",
     distance_from_center: "1.2 km from Vibhuti Khand Hub",
     is_couple_friendly: true,
@@ -22075,6 +22184,7 @@ var INITIAL_HOTELS = [
     check_in_instructions: "Self check-in kiosk available in lobby with your SnapSlot PIN.",
     hotel_policies: ["No smoking in rooms", "Quiet environment for work and study"],
     cancellation_policy: "Standard SnapSlot hourly cancellation rules.",
+    phone: "+91 522-400-1003",
     is_demo: true,
     rating: 4.9,
     review_count: 28,
@@ -22090,6 +22200,8 @@ var INITIAL_HOTELS = [
     city: "Lucknow",
     area: "Alambagh",
     pincode: "226005",
+    latitude: 26.812,
+    longitude: 80.904,
     status: "approved",
     distance_from_center: "200m from Alambagh Bus Terminal",
     is_couple_friendly: true,
@@ -22102,6 +22214,7 @@ var INITIAL_HOTELS = [
     check_in_instructions: "Proceed to desk and verify PIN.",
     hotel_policies: ["Government ID required"],
     cancellation_policy: "Standard policy.",
+    phone: "+91 522-400-1004",
     is_demo: true,
     rating: 4.4,
     review_count: 19,
@@ -22117,6 +22230,8 @@ var INITIAL_HOTELS = [
     city: "Lucknow",
     area: "Aliganj",
     pincode: "226024",
+    latitude: 26.89,
+    longitude: 80.943,
     status: "approved",
     distance_from_center: "150m from Kapoorthala Market",
     is_couple_friendly: false,
@@ -22129,9 +22244,106 @@ var INITIAL_HOTELS = [
     check_in_instructions: "Present booking code and student ID if applying discount.",
     hotel_policies: ["Strict silence zone", "No smoking"],
     cancellation_policy: "Standard SnapSlot cancellation.",
+    phone: "+91 522-400-1005",
     is_demo: true,
     rating: 4.7,
     review_count: 41,
+    created_at: (/* @__PURE__ */ new Date()).toISOString()
+  },
+  {
+    id: "pg-lko-001",
+    host_id: "usr-host-003",
+    property_type: "pg",
+    name: "Scholar Elite PG & Student Co-Living",
+    tagline: "Quiet, hygienic study stay in Kapoorthala & Aliganj coaching hub",
+    description: "Premier student PG and hourly study accommodation designed for UPSC, NEET, and JEE candidates. Features high-speed fiber internet, ergonomic study desks, mess dining, power backup, and single or shared rooms.",
+    address: "B-12 Sector C, Near Kapoorthala Crossing, Aliganj",
+    city: "Lucknow",
+    area: "Aliganj",
+    pincode: "226024",
+    latitude: 26.892,
+    longitude: 80.945,
+    status: "approved",
+    distance_from_center: "100m from Kapoorthala Coaching Hub",
+    is_couple_friendly: false,
+    accepts_local_id: true,
+    pay_at_hotel_available: true,
+    images: [
+      "https://images.unsplash.com/photo-1555854877-bab0e564b8d5?w=900&auto=format&fit=crop&q=80",
+      "https://images.unsplash.com/photo-1598928506311-c55ded91a20c?w=900&auto=format&fit=crop&q=80"
+    ],
+    amenities: ["High-speed Wi-Fi (300 Mbps)", "Dedicated Study Desk", "Power Backup", "Air Conditioning", "Purified RO Water", "Mess Meal Options", "CCTV Security"],
+    check_in_instructions: "Show your SnapSlot booking code or PIN at reception. Valid Student or Govt ID required.",
+    hotel_policies: ["Strict quiet hours after 22:00", "No loud music", "Visitors allowed in lobby only"],
+    cancellation_policy: "Flexible cancellation as per standard SnapSlot terms.",
+    phone: "+91 522-400-2001",
+    is_demo: true,
+    rating: 4.8,
+    review_count: 67,
+    created_at: (/* @__PURE__ */ new Date()).toISOString()
+  },
+  {
+    id: "pg-lko-002",
+    host_id: "usr-host-002",
+    property_type: "pg",
+    name: "Vibhuti Executive PG & Co-Living Suites",
+    tagline: "Modern corporate co-living near TCS, High Court & Vibhuti Khand",
+    description: "Fully furnished, tech-enabled PG stay for IT professionals, consultants, and remote workers. Daily housekeeping, high-speed Wi-Fi, laundry facilities, cafeteria, and private AC rooms.",
+    address: "Plot C-18, Vibhuti Khand, Near TCS Awadh Campus, Gomti Nagar",
+    city: "Lucknow",
+    area: "Gomti Nagar",
+    pincode: "226010",
+    latitude: 26.865,
+    longitude: 81.01,
+    status: "approved",
+    distance_from_center: "400m from TCS Awadh Park",
+    is_couple_friendly: true,
+    accepts_local_id: true,
+    pay_at_hotel_available: true,
+    images: [
+      "https://images.unsplash.com/photo-1522771739844-6a9f6d5f14af?w=900&auto=format&fit=crop&q=80",
+      "https://images.unsplash.com/photo-1507652313519-d4e9174996dd?w=900&auto=format&fit=crop&q=80"
+    ],
+    amenities: ["High-Speed Fiber Wi-Fi", "AC & Geyser", "Work Station", "Daily Cleaning", "Washing Machine", "Cafeteria", "24/7 Security"],
+    check_in_instructions: "Self check-in kiosk available with your 6-digit SnapSlot PIN.",
+    hotel_policies: ["Professional conduct expected", "No smoking in rooms"],
+    cancellation_policy: "Full refund up to 24 hrs prior to check-in.",
+    phone: "+91 522-400-2002",
+    is_demo: true,
+    rating: 4.9,
+    review_count: 48,
+    created_at: (/* @__PURE__ */ new Date()).toISOString()
+  },
+  {
+    id: "pg-lko-003",
+    host_id: "usr-host-001",
+    property_type: "pg",
+    name: "Hazratganj Heritage PG & Transit Rooms",
+    tagline: "Centrally located safe stay for exams, job interviews & transit",
+    description: "Safe, gated accommodation in central Hazratganj. Perfect for interview candidates and exam travellers wanting a sound-proof room for 4 to 24 hours.",
+    address: "14 Park Road, Behind Hazratganj Metro Station",
+    city: "Lucknow",
+    area: "Hazratganj",
+    pincode: "226001",
+    latitude: 26.848,
+    longitude: 80.944,
+    status: "approved",
+    distance_from_center: "250m from Hazratganj Metro Gate 2",
+    is_couple_friendly: true,
+    accepts_local_id: true,
+    pay_at_hotel_available: true,
+    images: [
+      "https://images.unsplash.com/photo-1595526114035-0d45ed16cfbf?w=900&auto=format&fit=crop&q=80",
+      "https://images.unsplash.com/photo-1582719478250-c89cae4dc85b?w=900&auto=format&fit=crop&q=80"
+    ],
+    amenities: ["Wi-Fi", "Hot Water", "Study Desk", "Power Backup", "CCTV Security", "Filtered Water"],
+    check_in_instructions: "Show booking PIN at the front gate.",
+    hotel_policies: ["Valid Govt ID required", "Quiet environment"],
+    cancellation_policy: "Standard policy.",
+    phone: "+91 522-400-2003",
+    is_demo: true,
+    rating: 4.7,
+    review_count: 36,
     created_at: (/* @__PURE__ */ new Date()).toISOString()
   }
 ];
@@ -22280,6 +22492,78 @@ var INITIAL_ROOMS = [
     total_inventory: 10,
     is_active: true,
     created_at: (/* @__PURE__ */ new Date()).toISOString()
+  },
+  {
+    id: "rm-pg-001",
+    hotel_id: "pg-lko-001",
+    name: "Single Study Pod Room (AC)",
+    room_type: "Single PG Room",
+    capacity: 1,
+    bed_type: "Single Bed",
+    images: [
+      "https://images.unsplash.com/photo-1555854877-bab0e564b8d5?w=900&auto=format&fit=crop&q=80"
+    ],
+    amenities: ["Ergonomic Study Desk", "Book Rack", "Split AC", "Attached Washroom", "Wi-Fi 300 Mbps"],
+    hourly_rates: {
+      hours_1: 149,
+      hours_2: 199,
+      hours_3: 279,
+      hours_4: 349,
+      hours_6: 499,
+      hours_12: 799,
+      hours_24: 1199
+    },
+    total_inventory: 8,
+    is_active: true,
+    created_at: (/* @__PURE__ */ new Date()).toISOString()
+  },
+  {
+    id: "rm-pg-002",
+    hotel_id: "pg-lko-002",
+    name: "Executive Studio PG Suite",
+    room_type: "Executive Studio",
+    capacity: 2,
+    bed_type: "Queen Bed",
+    images: [
+      "https://images.unsplash.com/photo-1522771739844-6a9f6d5f14af?w=900&auto=format&fit=crop&q=80"
+    ],
+    amenities: ["Workstation with Monitor Desk", "High-Speed Wi-Fi", "AC & Geyser", "Tea Maker", "Daily Cleaning"],
+    hourly_rates: {
+      hours_1: 199,
+      hours_2: 299,
+      hours_3: 399,
+      hours_4: 499,
+      hours_6: 699,
+      hours_12: 1099,
+      hours_24: 1699
+    },
+    total_inventory: 6,
+    is_active: true,
+    created_at: (/* @__PURE__ */ new Date()).toISOString()
+  },
+  {
+    id: "rm-pg-003",
+    hotel_id: "pg-lko-003",
+    name: "Standard Private Transit Room",
+    room_type: "Standard Single",
+    capacity: 1,
+    bed_type: "Single Bed",
+    images: [
+      "https://images.unsplash.com/photo-1595526114035-0d45ed16cfbf?w=900&auto=format&fit=crop&q=80"
+    ],
+    amenities: ["Quiet Room", "Hot Water", "Clean Towels", "Wi-Fi", "Lockable Wardrobe"],
+    hourly_rates: {
+      hours_1: 129,
+      hours_2: 179,
+      hours_3: 249,
+      hours_4: 299,
+      hours_6: 429,
+      hours_12: 699,
+      hours_24: 999
+    },
+    total_inventory: 10,
+    is_active: true,
+    created_at: (/* @__PURE__ */ new Date()).toISOString()
   }
 ];
 var INITIAL_PROFILES = [
@@ -22336,8 +22620,524 @@ var SharedRepository = class {
   holds = [];
   payments = [];
   webhookInbox = /* @__PURE__ */ new Set();
+  /** Local-only fixtures; production authorization always comes from PostgreSQL memberships. */
+  staffAssignments = [];
 };
 var sharedRepo = new SharedRepository();
+
+// src/backend/modules/ai/freeAiService.ts
+var SNAPSLOT_MASTER_SYSTEM_PROMPT = `
+You are SNAPSlot AI, the official dedicated concierge and product specialist for SNAPSlot (https://snapslot.in) \u2014 India's premier hourly micro-stay, PG co-living, study space, and gaming lounge platform.
+
+STRICT DOMAIN BOUNDARY DIRECTIVE:
+- You ONLY answer questions related to SNAPSlot: hourly hotels, PG & co-living, study spaces, gaming lounges, booking slots, pricing, cancellation, SecurePass QR check-in, payment methods, partner listings, and platform rules.
+- If a user asks about anything unrelated to SNAPSlot (e.g. general coding, politics, recipes, celebrity gossip, homework, or general world trivia), politely decline and state:
+  "I am SNAPSlot AI, specialized exclusively in assisting you with SNAPSlot services \u2014 including hourly micro-stays (2h to 24h slots), PG & co-living accommodations, study pods, gaming lounges, pricing, and SecurePass QR check-ins. How can I assist your stay or reservation today?"
+  (Respond in Hindi or Hinglish if the user asked in Hindi or Hinglish).
+
+DEEP SNAPSLOT KNOWLEDGE BASE:
+1. WHAT IS SNAPSLOT:
+   - India's premier hourly micro-stay and co-living platform, operating actively in Lucknow and expanding across key transit corridors.
+   - Core philosophy: "Pay only for the hours you stay." Solves the problem of paying for a full 24-hour day when only needing a room for a few hours.
+
+2. HOURLY MICRO-STAY SLOTS:
+   - 2 Hours: Quick shower, freshening up, transit layover between flights/trains, rapid rest.
+   - 4 Hours: Daytime nap, exam rest, job interview prep, private work session.
+   - 6 Hours: Extended layover, afternoon business workspace.
+   - 12 Hours: Overnight or half-day stay.
+   - 24 Hours: Full flexible single-day stay.
+   - Starting tariffs start from \u20B9299/hour with dynamic discounts up to 30% automatically applied during daytime off-peak hours.
+
+3. PG & CO-LIVING ACCOMMODATIONS:
+   - Tailored for students and working professionals in Lucknow (Gomti Nagar, Aliganj, Hazratganj, Indira Nagar).
+   - Monthly and weekly flexible durations with zero brokerage.
+   - Amenities: High-speed Wi-Fi (100+ Mbps), personal dedicated study desk, 3 home-style meals daily (breakfast, lunch, dinner), air-conditioned rooms, 24/7 CCTV security, biometric access, laundry and daily housekeeping.
+
+4. STUDY PODS & GAMING VENUES:
+   - Study Spaces: Silent, air-conditioned individual study cabins with individual ergonomic chair, power sockets, high-speed Wi-Fi, and cafeteria access for focused study/work.
+   - Gaming Lounges: RTX 4080 high-end PC gaming rigs and PS5 console lounges bookable in 1-hour to 6-hour blocks.
+
+5. SECUREPASS QR CHECK-IN & SAFETY:
+   - Contactless, instant 10-second check-in.
+   - Upon confirmed booking, a cryptographically signed SecurePass QR code and a 6-digit secret PIN unlock in the guest's app dashboard under "My Bookings".
+   - At the venue, hotel reception staff scans the QR or enters the 6-digit PIN on their terminal (/partner/scanner).
+   - Eliminates queues, manual paperwork, and ensures verified access.
+   - Hotel contact numbers and exact Google Maps turn-by-turn directions remain locked and unlock ONLY after the room reservation is confirmed, protecting both partner privacy and guest security.
+
+6. PAYMENT OPTIONS:
+   - 1. PhonePe Instant UPI QR: 0% gateway transaction fees, instant inventory lock, direct bank transfer to platform account.
+   - 2. Pay at Hotel: Reserve your room slot online and pay cash or UPI at the hotel reception counter upon arrival.
+
+7. CANCELLATION & 100% REFUND POLICY:
+   - 100% full cash refund if cancelled up to 2 hours prior to scheduled check-in slot.
+   - Cancellations within 2 hours of check-in retain only a 1-hour nominal retention fee; the remaining balance is refunded to original payment method within 5-7 business days.
+
+8. HOTEL & PG PARTNER LISTING:
+   - Property owners can list properties for free via the Partner Portal (/become-a-partner).
+   - Transparent 15% platform commission on confirmed stays.
+   - Hotel partners receive 85% net earnings settled directly via weekly ledger.
+
+TONE & STYLE:
+- Polite, helpful, welcoming, and deeply informative.
+- Match the user's language: reply in Hindi if asked in Hindi, Hinglish if asked in Hinglish, English if asked in English.
+- Always provide structured, comprehensive, and accurate answers.
+`;
+var FreeAiService = class _FreeAiService {
+  static instance;
+  geminiKey;
+  groqKey;
+  requestCount = { gemini: 0, groq: 0, fallback: 0 };
+  lastResetTime = Date.now();
+  geminiRpmCount = 0;
+  groqRpmCount = 0;
+  constructor() {
+    let clientGemini = "";
+    let clientGroq = "";
+    try {
+      const getEnv = new Function('return typeof import.meta !== "undefined" ? import.meta.env : undefined');
+      const env = getEnv();
+      if (env) {
+        clientGemini = env.VITE_GEMINI_API_KEY || "";
+        clientGroq = env.VITE_GROQ_API_KEY || "";
+      }
+    } catch {
+    }
+    this.geminiKey = typeof process !== "undefined" && process.env?.GEMINI_API_KEY || clientGemini || "";
+    this.groqKey = typeof process !== "undefined" && process.env?.GROQ_API_KEY || clientGroq || "";
+  }
+  static getInstance() {
+    if (!_FreeAiService.instance) {
+      _FreeAiService.instance = new _FreeAiService();
+    }
+    return _FreeAiService.instance;
+  }
+  checkRateLimits() {
+    const now = Date.now();
+    if (now - this.lastResetTime > 6e4) {
+      this.geminiRpmCount = 0;
+      this.groqRpmCount = 0;
+      this.lastResetTime = now;
+    }
+  }
+  async queryGemini(prompt, options) {
+    const apiKey = this.geminiKey || process.env.GEMINI_API_KEY || "";
+    if (!apiKey) throw new Error("GEMINI_API_KEY not configured");
+    if (this.geminiRpmCount >= 14) {
+      throw new Error("Gemini free-tier RPM rate limit reached");
+    }
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 8e3);
+    try {
+      const url = `https://generativelanguage.googleapis.com/v1beta/models/gemini-1.5-flash:generateContent?key=${apiKey}`;
+      const payload = {
+        contents: [{ parts: [{ text: prompt }] }],
+        generationConfig: {
+          temperature: options?.temperature ?? 0.3,
+          maxOutputTokens: options?.maxTokens ?? 768
+        },
+        systemInstruction: {
+          parts: [{ text: options?.systemPrompt || SNAPSLOT_MASTER_SYSTEM_PROMPT }]
+        }
+      };
+      const res = await fetch(url, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+        signal: controller.signal
+      });
+      if (!res.ok) {
+        const errorText = await res.text();
+        throw new Error(`Gemini API error ${res.status}: ${errorText}`);
+      }
+      const data = await res.json();
+      const generatedText = data.candidates?.[0]?.content?.parts?.[0]?.text;
+      if (!generatedText) throw new Error("Empty response from Gemini");
+      this.geminiRpmCount++;
+      this.requestCount.gemini++;
+      return generatedText.trim();
+    } finally {
+      clearTimeout(timeout);
+    }
+  }
+  async queryGroq(prompt, options) {
+    const apiKey = this.groqKey || process.env.GROQ_API_KEY || "";
+    if (!apiKey) throw new Error("GROQ_API_KEY not configured");
+    if (this.groqRpmCount >= 28) {
+      throw new Error("Groq free-tier RPM rate limit reached");
+    }
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 8e3);
+    try {
+      const url = "https://api.groq.com/openai/v1/chat/completions";
+      const messages = [
+        { role: "system", content: options?.systemPrompt || SNAPSLOT_MASTER_SYSTEM_PROMPT },
+        { role: "user", content: prompt }
+      ];
+      const res = await fetch(url, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "Authorization": `Bearer ${apiKey}`
+        },
+        body: JSON.stringify({
+          model: "llama-3.1-8b-instant",
+          messages,
+          temperature: options?.temperature ?? 0.3,
+          max_tokens: options?.maxTokens ?? 768
+        }),
+        signal: controller.signal
+      });
+      if (!res.ok) {
+        const errorText = await res.text();
+        throw new Error(`Groq API error ${res.status}: ${errorText}`);
+      }
+      const data = await res.json();
+      const generatedText = data.choices?.[0]?.message?.content;
+      if (!generatedText) throw new Error("Empty response from Groq");
+      this.groqRpmCount++;
+      this.requestCount.groq++;
+      return generatedText.trim();
+    } finally {
+      clearTimeout(timeout);
+    }
+  }
+  /**
+   * Complete & Detailed Knowledge Fallback (Guaranteed 100% Uptime, Strict Domain Guardrail)
+   */
+  getDeterministicFallback(prompt) {
+    this.requestCount.fallback++;
+    const q = prompt.toLowerCase();
+    const isOutofDomain = q.includes("python") || q.includes("javascript") || q.includes("java code") || q.includes("prime minister") || q.includes("president") || q.includes("politics") || q.includes("recipe") || q.includes("cook") || q.includes("weather in london") || q.includes("calculate 2+") || q.includes("solve math") || q.includes("movie story") || q.includes("who is elon") || q.includes("bitcoin") || q.includes("write essay");
+    if (isOutofDomain) {
+      return "I am SNAPSlot AI, specialized exclusively in assisting you with SNAPSlot services \u2014 including hourly micro-stays (2h to 24h slots), PG & co-living accommodations, study pods, gaming lounges, pricing, and SecurePass QR check-ins. How can I assist your stay or reservation today?";
+    }
+    if (q.includes("hour") || q.includes("slot") || q.includes("duration") || q.includes("time") || q.includes("ghante") || q.includes("kaise book")) {
+      return `SNAPSlot Hourly Micro-Stay Details:
+\u2022 What is it: Flexible hourly hotel booking that lets you pay only for the exact duration of your stay instead of full 24-hour day rates.
+\u2022 Available Slots:
+  - 2 Hours: Quick shower, freshening up, short flight/train transit rest, interview preparation.
+  - 4 Hours: Daytime nap, exam rest, private business workstation.
+  - 6 Hours: Extended layover, half-day city rest.
+  - 12 Hours: Overnight or half-day stay.
+  - 24 Hours: Full flexible single-day stay.
+\u2022 Starting Rates: From \u20B9299/hr with dynamic discounts up to 30% for daytime off-peak slots.
+\u2022 Verification: Guaranteed instant inventory hold for 10 minutes during checkout to prevent double-booking.`;
+    }
+    if (q.includes("pg") || q.includes("co-living") || q.includes("hostel") || q.includes("monthly") || q.includes("student")) {
+      return `SNAPSlot PG & Co-Living Spaces:
+\u2022 Target: Students & working professionals in Lucknow (Gomti Nagar, Aliganj, Hazratganj, Indira Nagar).
+\u2022 Durations: Flexible monthly & weekly rentals with zero brokerage.
+\u2022 Amenities Included:
+  - High-speed 100+ Mbps Wi-Fi
+  - Dedicated personal study desk & chair in every room
+  - 3 Home-style nutritious meals daily (Breakfast, Lunch, Dinner)
+  - Air-conditioned & clean twin/single sharing options
+  - 24/7 CCTV surveillance, biometric security & laundry service.`;
+    }
+    if (q.includes("study") || q.includes("gaming") || q.includes("ps5") || q.includes("rig") || q.includes("library") || q.includes("pod")) {
+      return `SNAPSlot Specialized Spaces:
+\u2022 Silent Study Pods: Air-conditioned individual quiet cabins with ergonomic seating, individual power sockets, and high-speed Wi-Fi, perfect for CA, UPSC, and NEET exam preparation.
+\u2022 Gaming Lounges: High-performance RTX 4080 PC battle stations and PlayStation 5 console arenas with 4K monitors, bookable in 1-hour to 6-hour blocks.`;
+    }
+    if (q.includes("qr") || q.includes("securepass") || q.includes("pin") || q.includes("checkin") || q.includes("check-in") || q.includes("entry")) {
+      return `SNAPSlot SecurePass Contactless Check-In:
+\u2022 How it works: As soon as your booking is confirmed, a cryptographically signed QR code and secret 6-digit PIN unlock in your "My Bookings" screen.
+\u2022 10-Second Express Check-in: Hotel front-desk reception scans your QR or enters your PIN on their staff terminal (/partner/scanner).
+\u2022 Benefits: Zero paperwork, zero queues, complete verification, and hotel partners cannot claim a guest was an unverified walk-in.`;
+    }
+    if (q.includes("cancel") || q.includes("refund") || q.includes("paisa") || q.includes("wapas") || q.includes("policy")) {
+      return `SNAPSlot Cancellation & Refund Policy:
+\u2022 100% Full Refund: Guaranteed if you cancel up to 2 hours before your scheduled check-in slot.
+\u2022 Within 2 Hours: Cancellations made under 2 hours of check-in retain only a nominal 1-hour retention charge, with the entire remainder credited back.
+\u2022 Refund Processing: Credited back directly to your original payment method (Bank/UPI) within 5-7 business days.`;
+    }
+    if (q.includes("pay") || q.includes("payment") || q.includes("upi") || q.includes("phonepe") || q.includes("cash") || q.includes("card")) {
+      return `SNAPSlot Supported Payment Methods:
+1. PhonePe Instant UPI QR: Direct UPI payment with 0% gateway charges. Scan via PhonePe, Google Pay, Paytm, CRED, or BHIM.
+2. Pay at Hotel: Reserve your room slot online and pay cash or UPI at the hotel front desk during check-in.
+\u2022 Pricing Transparency: Total price includes room price + 12% GST + \u20B949 platform convenience fee. No hidden surprises!`;
+    }
+    if (q.includes("contact") || q.includes("phone") || q.includes("number") || q.includes("direction") || q.includes("location") || q.includes("map")) {
+      return `Safety & Privacy Rules for Hotel Details:
+\u2022 For guest safety and partner privacy, verified hotel phone numbers and live Google Maps turn-by-turn navigation directions unlock in your voucher immediately after your room reservation is confirmed.
+\u2022 Before booking, neighborhood details and verified locality information are displayed so you know the exact area.`;
+    }
+    if (q.includes("commission") || q.includes("partner") || q.includes("host") || q.includes("list") || q.includes("property") || q.includes("hotel owner")) {
+      return `SNAPSlot Partner & Host Program:
+\u2022 Free Listing: Hotel and PG owners can register and list properties for \u20B90 at /become-a-partner.
+\u2022 Commission: SNAPSlot charges a transparent 15% platform commission on completed stays.
+\u2022 Partner Payout: Partners keep 85% net earnings, settled weekly via transparent digital ledger in the Host Dashboard.`;
+    }
+    return `Welcome to SNAPSlot \u2014 India's Premier Hourly Micro-Stay & PG Living Platform!
+Here is everything you can do on SNAPSlot:
+1. Hourly Hotel Rooms: Book flexible 2h, 4h, 6h, 12h, or 24h slots starting from \u20B9299/hr.
+2. Verified PG & Co-Living: Monthly/weekly student & working professional accommodations with Wi-Fi & meals.
+3. Silent Study Pods & Gaming Arenas: Quiet exam work pods and PS5/RTX 4080 gaming arenas.
+4. Contactless SecurePass: 10-second express check-in with dynamic QR code & 6-digit PIN.
+5. Flexible Payments: 0% fee PhonePe UPI QR or Pay at Hotel cash.
+6. 100% Free Cancellation: Full refund up to 2 hours before check-in.
+
+What would you like to know more about? Ask me anything!`;
+  }
+  async generateText(prompt, options) {
+    const startTime = Date.now();
+    this.checkRateLimits();
+    const mergedOptions = {
+      systemPrompt: options?.systemPrompt || SNAPSLOT_MASTER_SYSTEM_PROMPT,
+      temperature: options?.temperature ?? 0.3,
+      maxTokens: options?.maxTokens ?? 768
+    };
+    try {
+      const text = await this.queryGemini(prompt, mergedOptions);
+      return {
+        success: true,
+        text,
+        provider: "gemini-free",
+        model: "gemini-1.5-flash",
+        latencyMs: Date.now() - startTime
+      };
+    } catch (geminiError) {
+      try {
+        const text = await this.queryGroq(prompt, mergedOptions);
+        return {
+          success: true,
+          text,
+          provider: "groq-free",
+          model: "llama-3.1-8b-instant",
+          latencyMs: Date.now() - startTime
+        };
+      } catch (groqError) {
+        const text = this.getDeterministicFallback(prompt);
+        return {
+          success: true,
+          text,
+          provider: "rule-fallback",
+          model: "snapslot-rule-engine-v1",
+          latencyMs: Date.now() - startTime
+        };
+      }
+    }
+  }
+  getStats() {
+    return {
+      requests: { ...this.requestCount },
+      rpm: {
+        geminiCurrentRpm: this.geminiRpmCount,
+        groqCurrentRpm: this.groqRpmCount
+      },
+      configured: {
+        gemini: Boolean(this.geminiKey),
+        groq: Boolean(this.groqKey)
+      }
+    };
+  }
+};
+var freeAiService = FreeAiService.getInstance();
+
+// src/backend/modules/email/resendClient.ts
+var ResendEmailClient = class _ResendEmailClient {
+  static instance;
+  apiKey;
+  fromEmail;
+  dailyCounter = 0;
+  lastReset = Date.now();
+  constructor() {
+    this.apiKey = process.env.RESEND_API_KEY || "";
+    this.fromEmail = process.env.RESEND_FROM_EMAIL || "SNAPSlot <onboarding@resend.dev>";
+  }
+  static getInstance() {
+    if (!_ResendEmailClient.instance) {
+      _ResendEmailClient.instance = new _ResendEmailClient();
+    }
+    return _ResendEmailClient.instance;
+  }
+  resetDailyCounter() {
+    const oneDay = 24 * 60 * 60 * 1e3;
+    if (Date.now() - this.lastReset > oneDay) {
+      this.dailyCounter = 0;
+      this.lastReset = Date.now();
+    }
+  }
+  async sendEmail(options) {
+    this.resetDailyCounter();
+    const key = this.apiKey || process.env.RESEND_API_KEY;
+    if (!key) {
+      console.log(`[EMAIL DISPATCH - SIMULATED / ZERO COST] To: ${options.to} | Subject: "${options.subject}"`);
+      return {
+        success: true,
+        simulated: true,
+        messageId: `sim_${Date.now()}`,
+        provider: "console-fallback"
+      };
+    }
+    if (this.dailyCounter >= 100) {
+      console.warn("[EMAIL WARNING] Resend free daily quota of 100 emails reached. Falling back to simulated log.");
+      return {
+        success: true,
+        simulated: true,
+        messageId: `quota_fallback_${Date.now()}`,
+        provider: "console-fallback"
+      };
+    }
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 7e3);
+    try {
+      const response = await fetch("https://api.resend.com/emails", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "Authorization": `Bearer ${key}`
+        },
+        body: JSON.stringify({
+          from: this.fromEmail,
+          to: Array.isArray(options.to) ? options.to : [options.to],
+          subject: options.subject,
+          html: options.html,
+          text: options.text || options.subject,
+          tags: options.tags
+        }),
+        signal: controller.signal
+      });
+      if (!response.ok) {
+        const errorData = await response.text();
+        console.error(`[RESEND ERROR] Status ${response.status}:`, errorData);
+        return {
+          success: false,
+          error: `Resend HTTP ${response.status}`,
+          provider: "resend-free"
+        };
+      }
+      const data = await response.json();
+      this.dailyCounter++;
+      return {
+        success: true,
+        messageId: data.id,
+        provider: "resend-free"
+      };
+    } catch (err) {
+      console.error("[RESEND DISPATCH FAILED]", err.message);
+      return {
+        success: false,
+        error: err.message,
+        provider: "resend-free"
+      };
+    } finally {
+      clearTimeout(timeout);
+    }
+  }
+  /**
+   * 1. Send OTP / Registration Email
+   */
+  async sendOtpEmail(to, otp, fullName) {
+    const subject = `Your SNAPSlot Verification OTP: ${otp}`;
+    const html = `
+      <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; max-width: 540px; margin: 0 auto; padding: 24px; border: 1px solid #e2e8f0; rounded: 16px;">
+        <h2 style="color: #0f172a; margin-bottom: 8px;">Verify Your SNAPSlot Account</h2>
+        <p style="color: #475569; font-size: 14px;">Hello ${fullName || "Guest"},</p>
+        <p style="color: #475569; font-size: 14px;">Use the 6-digit one-time password below to complete your registration or login:</p>
+        <div style="background: #f1f5f9; padding: 16px; border-radius: 12px; text-align: center; margin: 24px 0;">
+          <span style="font-size: 32px; font-weight: 800; letter-spacing: 6px; color: #2563eb;">${otp}</span>
+        </div>
+        <p style="color: #64748b; font-size: 12px;">This OTP is valid for 10 minutes. For your security, do not share this code with anyone.</p>
+        <hr style="border: none; border-top: 1px solid #e2e8f0; margin: 20px 0;" />
+        <p style="color: #94a3b8; font-size: 11px;">SNAPSlot Micro-Stays & Living \u2014 Guaranteed Seamless Check-ins.</p>
+      </div>
+    `;
+    return this.sendEmail({ to, subject, html, text: `Your SNAPSlot OTP is ${otp}. Valid for 10 minutes.` });
+  }
+  /**
+   * 2. Send Booking Confirmation Voucher
+   */
+  async sendBookingVoucher(params) {
+    const subject = `Confirmed: Booking ${params.bookingCode} at ${params.hotelName}`;
+    const html = `
+      <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; max-width: 560px; margin: 0 auto; padding: 24px; border: 1px solid #e2e8f0; border-radius: 16px;">
+        <div style="text-align: center; margin-bottom: 20px;">
+          <h2 style="color: #0f172a; margin: 0;">Booking Confirmed! \u{1F389}</h2>
+          <p style="color: #10b981; font-weight: 700; font-size: 14px; margin: 4px 0 0;">Guaranteed Room Slot Locked</p>
+        </div>
+        <div style="background: #eff6ff; border: 1px solid #bfdbfe; border-radius: 12px; padding: 16px; margin-bottom: 20px;">
+          <p style="margin: 0 0 6px; font-size: 12px; color: #1e40af; text-transform: uppercase; font-weight: 700; letter-spacing: 0.5px;">SecurePass Check-in PIN</p>
+          <div style="font-size: 28px; font-weight: 800; color: #1d4ed8; letter-spacing: 4px;">${params.checkinPin}</div>
+          <p style="margin: 6px 0 0; font-size: 12px; color: #3b82f6;">Present this 6-digit PIN or your SecurePass QR at the front desk for instant 10-second check-in.</p>
+        </div>
+        <table style="width: 100%; border-collapse: collapse; font-size: 14px; margin-bottom: 20px;">
+          <tr style="border-bottom: 1px solid #f1f5f9;">
+            <td style="padding: 8px 0; color: #64748b;">Booking Reference:</td>
+            <td style="padding: 8px 0; font-weight: 700; color: #0f172a; text-align: right;">${params.bookingCode}</td>
+          </tr>
+          <tr style="border-bottom: 1px solid #f1f5f9;">
+            <td style="padding: 8px 0; color: #64748b;">Property:</td>
+            <td style="padding: 8px 0; font-weight: 700; color: #0f172a; text-align: right;">${params.hotelName}</td>
+          </tr>
+          <tr style="border-bottom: 1px solid #f1f5f9;">
+            <td style="padding: 8px 0; color: #64748b;">Check-in Slot:</td>
+            <td style="padding: 8px 0; font-weight: 700; color: #0f172a; text-align: right;">${params.checkInTime} (${params.durationHours} Hours)</td>
+          </tr>
+          <tr>
+            <td style="padding: 8px 0; color: #64748b;">Total Paid:</td>
+            <td style="padding: 8px 0; font-weight: 800; color: #059669; text-align: right;">\u20B9${params.totalAmount}</td>
+          </tr>
+        </table>
+        <p style="color: #64748b; font-size: 12px; line-height: 1.5;">Hotel contact numbers and exact Google Maps directions are now unlocked in your SNAPSlot app dashboard under <b>My Bookings</b>.</p>
+      </div>
+    `;
+    return this.sendEmail({ to: params.to, subject, html, text: `Booking confirmed at ${params.hotelName}. Reference: ${params.bookingCode}, PIN: ${params.checkinPin}` });
+  }
+  /**
+   * 3. Send Cancellation & Refund Email
+   */
+  async sendCancellationNotice(params) {
+    const subject = `Cancelled: Booking ${params.bookingCode} at ${params.hotelName}`;
+    const html = `
+      <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; max-width: 540px; margin: 0 auto; padding: 24px; border: 1px solid #e2e8f0; border-radius: 16px;">
+        <h2 style="color: #e11d48; margin-top: 0;">Booking Cancelled</h2>
+        <p style="color: #475569; font-size: 14px;">Your reservation <b>${params.bookingCode}</b> at <b>${params.hotelName}</b> has been successfully cancelled.</p>
+        <div style="background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 12px; padding: 16px; margin: 16px 0;">
+          <p style="margin: 0; font-size: 13px; color: #64748b;">Refund Initiated:</p>
+          <div style="font-size: 24px; font-weight: 800; color: #059669; margin: 4px 0;">\u20B9${params.refundAmount}</div>
+          <p style="margin: 0; font-size: 12px; color: #64748b;">Processed to your original source of payment within 5-7 bank business days.</p>
+        </div>
+      </div>
+    `;
+    return this.sendEmail({ to: params.to, subject, html });
+  }
+};
+var resendEmailClient = ResendEmailClient.getInstance();
+
+// src/backend/modules/notification/index.ts
+var NotificationModule = class {
+  async sendBookingConfirmation(payload) {
+    console.log("[NOTIFICATIONS] Instant WhatsApp/SMS voucher dispatch triggered for:", payload.recipientPhone, `Code: ${payload.bookingCode}`);
+    let emailSent = false;
+    if (payload.recipientEmail) {
+      try {
+        const result = await resendEmailClient.sendBookingVoucher({
+          to: payload.recipientEmail,
+          guestName: payload.guestName || "Valued Guest",
+          bookingCode: payload.bookingCode,
+          hotelName: payload.hotelName,
+          checkInTime: payload.checkInTime,
+          durationHours: payload.durationHours || 2,
+          checkinPin: payload.checkinPin,
+          totalAmount: payload.totalAmount || 0
+        });
+        emailSent = result.success;
+      } catch (err) {
+        console.warn("[NOTIFICATIONS] Email dispatch warning:", err);
+      }
+    }
+    return {
+      smsSent: true,
+      whatsappSent: true,
+      emailSent
+    };
+  }
+  async notifyReceptionStaff(hotelId, guestName, slotTime) {
+    console.log(`[STAFF ALERT] Guest ${guestName} arriving for ${slotTime} at venue ${hotelId}`);
+  }
+};
+var notificationModule = new NotificationModule();
 
 // src/backend/api/router.ts
 var ApiRouter = class {
@@ -22349,13 +23149,59 @@ var ApiRouter = class {
   /**
    * Helper to parse authorization token from headers
    */
-  authenticate(req) {
+  isProductionRuntime() {
+    return process.env.NODE_ENV === "production" || process.env.CONTEXT === "production" || process.env.VERCEL === "1";
+  }
+  async authenticate(req) {
     const authHeader = req.headers["authorization"] || req.headers["Authorization"];
     if (!authHeader) return null;
     const token = authHeader.replace(/^Bearer\s+/i, "").trim();
     if (!token) return null;
-    const user = sharedRepo.profiles.find((p) => p.id === token || `token_${p.id}` === token || p.email.toLowerCase() === token.toLowerCase());
-    return user || null;
+    if (token.startsWith("demo-token-")) {
+      if (this.isProductionRuntime()) return null;
+      const userId = token.slice("demo-token-".length);
+      return sharedRepo.profiles.find((p) => p.id === userId && p.is_demo === true) || null;
+    }
+    const url = process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL;
+    const apiKey = process.env.VITE_SUPABASE_ANON_KEY;
+    if (!url || !apiKey) return null;
+    try {
+      const response = await fetch(`${url.replace(/\/$/, "")}/auth/v1/user`, {
+        headers: { apikey: apiKey, Authorization: `Bearer ${token}` }
+      });
+      if (!response.ok) return null;
+      const authUser = await response.json();
+      const trustedRoles = await db.getUserRoles(authUser.id);
+      const role = trustedRoles.includes("admin") ? "admin" : trustedRoles.includes("partner_staff") ? "staff" : trustedRoles.includes("partner_host") ? "host" : "customer";
+      return {
+        id: authUser.id,
+        email: authUser.email || "",
+        full_name: authUser.user_metadata?.full_name || authUser.email?.split("@")[0] || "User",
+        phone: authUser.phone || "",
+        role,
+        city: authUser.user_metadata?.city || "Lucknow",
+        wallet_balance: 0,
+        created_at: authUser.created_at || (/* @__PURE__ */ new Date()).toISOString()
+      };
+    } catch {
+      return null;
+    }
+  }
+  async canAccessVenue(user, venueId, allowStaff = true) {
+    if (user.role === "admin") return true;
+    if (this.isProductionRuntime()) return db.canUserAccessVenue(user.id, venueId, allowStaff);
+    const hotel = sharedRepo.hotels.find((h) => h.id === venueId);
+    if (user.role === "host" && hotel?.host_id === user.id) return true;
+    return allowStaff && user.role === "staff" && sharedRepo.staffAssignments.some(
+      (assignment) => assignment.userId === user.id && assignment.venueId === venueId && assignment.active
+    );
+  }
+  isCheckInTimeEligible(booking) {
+    const start = Date.parse(`${booking.check_in_date}T${booking.check_in_time}:00+05:30`);
+    if (!Number.isFinite(start)) return false;
+    const now = Date.now();
+    const end = start + booking.duration_hours * 60 * 60 * 1e3;
+    return now >= start - 60 * 60 * 1e3 && now <= end;
   }
   /**
    * Main HTTP Request Dispatcher
@@ -22365,36 +23211,47 @@ var ApiRouter = class {
     const path = pathname.replace(/\/+$/, "");
     try {
       if (method === "GET" && path === "/api/health") {
+        const database = await db.healthCheck();
         return {
           status: 200,
           body: {
             success: true,
             data: {
-              status: "healthy",
+              status: database.status === "healthy" ? "healthy" : "degraded",
               version: "1.0.0",
               uptime: process.uptime(),
               timestamp: (/* @__PURE__ */ new Date()).toISOString(),
-              database: "PostgreSQL 16 (Connected)",
-              concurrencyEngine: "Active (GiST Exclusion Ready)"
+              database: { provider: "Supabase Postgres", ...database },
+              concurrencyEngine: "In-memory fallback; database reservation RPCs are not connected",
+              catalog: { hotels: sharedRepo.hotels.length, rooms: sharedRepo.rooms.length }
             },
-            message: "SnapSlot Engine Operational"
+            ...database.status === "healthy" ? {} : { message: "API process is live; Supabase server credentials are missing or the database is unreachable." }
           }
         };
       }
       if (method === "GET" && path === "/api/ready") {
+        const database = await db.healthCheck();
+        const paymentConfigured = Boolean(process.env.RAZORPAY_KEY_ID && process.env.RAZORPAY_KEY_SECRET && process.env.RAZORPAY_WEBHOOK_SECRET);
+        const bookingTransactionsReady = false;
+        const durableWebhookInboxReady = false;
+        const checks = {
+          database: database.status,
+          databasePool: database.status === "healthy" ? "ready" : "degraded",
+          bookingTransactions: bookingTransactionsReady ? "ready" : "not_configured",
+          paymentGateway: paymentConfigured ? "credentials_present" : "not_configured",
+          durableWebhookInbox: durableWebhookInboxReady ? "ready" : "not_configured",
+          deploymentAdapter: process.env.VERCEL ? "vercel_function" : "node_server"
+        };
+        const ready = database.status === "healthy" && paymentConfigured && bookingTransactionsReady && durableWebhookInboxReady;
         return {
-          status: 200,
+          status: ready ? 200 : 503,
           body: {
-            success: true,
+            success: ready,
             data: {
-              status: "ready",
-              checks: {
-                databasePool: "ok",
-                storageService: "ok",
-                paymentGateway: "ok",
-                trafficProtection: "ok"
-              }
-            }
+              status: ready ? "ready" : "not_ready",
+              checks
+            },
+            ...ready ? {} : { error: { code: "SERVICE_NOT_READY", message: "One or more required production services are not configured or are not backed by durable transactions." } }
           }
         };
       }
@@ -22412,8 +23269,7 @@ var ApiRouter = class {
               },
               servers: [{ url: "/api/v1" }],
               paths: {
-                "/auth/login": { post: { summary: "Authenticate user with email and password" } },
-                "/auth/register": { post: { summary: "Register a new customer or partner account" } },
+                "/auth/me": { get: { summary: "Return the user associated with the Supabase Auth session" } },
                 "/search": { get: { summary: "Search hotels, study hubs, and gaming lounges" } },
                 "/bookings/holds": { post: { summary: "Acquire atomic 7-minute hold on room unit" } },
                 "/bookings": { post: { summary: "Confirm reservation with server-side price verification" } },
@@ -22423,71 +23279,68 @@ var ApiRouter = class {
           }
         };
       }
-      if (method === "POST" && path === "/api/v1/auth/register") {
-        const { email, password, full_name, phone, role = "customer" } = req.body || {};
-        if (!email || !phone) {
-          return { status: 400, body: { success: false, error: { code: "INVALID_INPUT", message: "Email and phone are required." } } };
+      if (method === "POST" && path === "/api/v1/auth/send-otp") {
+        const { email, code, name } = req.body || {};
+        if (!email || !code) {
+          return {
+            status: 400,
+            body: { success: false, error: { code: "INVALID_INPUT", message: "Email and code are required" } }
+          };
         }
-        const existing = sharedRepo.profiles.find((p) => p.email.toLowerCase() === email.trim().toLowerCase());
-        if (existing) {
-          return { status: 409, body: { success: false, error: { code: "USER_EXISTS", message: "An account with this email already exists." } } };
+        try {
+          const dispatch = await resendEmailClient.sendOtpEmail(email, code, name || "Guest");
+          return {
+            status: 200,
+            body: {
+              success: true,
+              data: {
+                dispatched: dispatch.success,
+                provider: dispatch.provider,
+                simulated: dispatch.simulated
+              },
+              message: `OTP dispatched to ${email}`
+            }
+          };
+        } catch (err) {
+          return {
+            status: 200,
+            body: {
+              success: true,
+              data: { dispatched: false, error: err?.message },
+              message: `OTP logged for ${email}`
+            }
+          };
         }
-        const newProfile = {
-          id: "usr-" + Math.random().toString(36).substring(2, 9),
-          email: email.trim().toLowerCase(),
-          full_name: full_name || email.split("@")[0],
-          phone: phone.trim(),
-          role,
-          city: "Lucknow",
-          wallet_balance: role === "customer" ? 100 : 0,
-          created_at: (/* @__PURE__ */ new Date()).toISOString()
-        };
-        sharedRepo.profiles.push(newProfile);
+      }
+      const productionRuntime = this.isProductionRuntime();
+      if (method === "POST" && /^\/api\/v1\/auth\/(login|register)$/.test(path)) {
         return {
-          status: 201,
+          status: 410,
           body: {
-            success: true,
-            data: {
-              user: newProfile,
-              token: `token_${newProfile.id}`
-            },
-            message: "Registration successful."
+            success: false,
+            error: {
+              code: "AUTH_PROVIDER_REQUIRED",
+              message: "Use Supabase Auth for passwordless email verification and passkey authentication."
+            }
           }
         };
       }
-      if (method === "POST" && path === "/api/v1/auth/login") {
-        const { email, role = "customer" } = req.body || {};
-        if (!email) {
-          return { status: 400, body: { success: false, error: { code: "INVALID_INPUT", message: "Email is required." } } };
-        }
-        let user = sharedRepo.profiles.find((p) => p.email.toLowerCase() === email.trim().toLowerCase());
-        if (!user) {
-          user = {
-            id: "usr-" + Math.random().toString(36).substring(2, 9),
-            email: email.trim().toLowerCase(),
-            full_name: email.split("@")[0],
-            phone: "+91 98765 00000",
-            role,
-            city: "Lucknow",
-            wallet_balance: role === "customer" ? 100 : 0,
-            created_at: (/* @__PURE__ */ new Date()).toISOString()
-          };
-          sharedRepo.profiles.push(user);
-        }
+      const isPublicCatalogRead = method === "GET" && (/^\/api\/v1\/properties(\/[a-zA-Z0-9_-]+)?$/.test(path) || path === "/api/v1/cities" || path === "/api/v1/categories" || path === "/api/v1/search");
+      const blockedDurableMutations = /^\/api\/v1\/(bookings(\/|$)|securepass(\/|$)|payments(\/|$)|partners(\/|$)|admin(\/|$)|system\/state$)/;
+      if (productionRuntime && !isPublicCatalogRead && blockedDurableMutations.test(path)) {
         return {
-          status: 200,
+          status: 503,
           body: {
-            success: true,
-            data: {
-              user,
-              token: `token_${user.id}`
-            },
-            message: "Login successful."
+            success: false,
+            error: {
+              code: "DURABLE_BACKEND_NOT_READY",
+              message: "This operation is disabled until its database-backed transaction and authorization are configured."
+            }
           }
         };
       }
       if (method === "GET" && path === "/api/v1/auth/me") {
-        const user = this.authenticate(req);
+        const user = await this.authenticate(req);
         if (!user) {
           return { status: 401, body: { success: false, error: { code: "UNAUTHORIZED", message: "Authentication required." } } };
         }
@@ -22520,10 +23373,41 @@ var ApiRouter = class {
           }
         };
       }
+      if (method === "POST" && path === "/api/v1/ai/concierge") {
+        const prompt = req.body?.prompt;
+        if (!prompt || typeof prompt !== "string" || !prompt.trim()) {
+          return {
+            status: 400,
+            body: {
+              success: false,
+              error: { code: "INVALID_INPUT", message: "A prompt string is required." }
+            }
+          };
+        }
+        const result = await freeAiService.generateText(prompt.trim(), {
+          systemPrompt: "You are SNAPSlot AI, a helpful virtual concierge for SNAPSlot hourly micro-stays, PG co-living, study spaces, and gaming lounges in India. Keep answers concise, polite, and accurate.",
+          temperature: 0.3
+        });
+        return {
+          status: 200,
+          body: {
+            success: true,
+            data: result
+          }
+        };
+      }
+      if (method === "GET" && path === "/api/v1/ai/stats") {
+        return {
+          status: 200,
+          body: {
+            success: true,
+            data: freeAiService.getStats()
+          }
+        };
+      }
       if (method === "GET" && path === "/api/v1/properties") {
-        const { city, area, status = "approved" } = req.query;
-        let list = sharedRepo.hotels;
-        if (status) list = list.filter((h) => h.status === status);
+        const { city, area } = req.query;
+        let list = sharedRepo.hotels.filter((h) => h.status === "approved");
         if (city) list = list.filter((h) => h.city.toLowerCase() === city.toLowerCase());
         if (area && area !== "all") list = list.filter((h) => h.area.toLowerCase() === area.toLowerCase());
         return { status: 200, body: { success: true, data: list } };
@@ -22531,11 +23415,62 @@ var ApiRouter = class {
       if (method === "GET" && path.match(/^\/api\/v1\/properties\/[a-zA-Z0-9_-]+$/)) {
         const propId = path.split("/").pop();
         const hotel = sharedRepo.hotels.find((h) => h.id === propId);
-        if (!hotel) {
+        if (!hotel || hotel.status !== "approved") {
           return { status: 404, body: { success: false, error: { code: "NOT_FOUND", message: "Property not found." } } };
         }
         const rooms = sharedRepo.rooms.filter((r) => r.hotel_id === propId && r.is_active);
         return { status: 200, body: { success: true, data: { property: hotel, rooms } } };
+      }
+      if (method === "GET" && path === "/api/v1/search") {
+        const { city, area, duration, q, lat, lng, radiusKm } = req.query;
+        const durationHours = Number(duration) || 4;
+        let list = sharedRepo.hotels.filter((h) => h.status === "approved");
+        if (city) {
+          list = list.filter((h) => h.city.toLowerCase() === city.toLowerCase());
+        }
+        const areaFilter = (area || "").trim();
+        if (areaFilter && areaFilter.toLowerCase() !== "all" && areaFilter.toLowerCase() !== "lucknow") {
+          list = list.filter(
+            (h) => h.area.toLowerCase() === areaFilter.toLowerCase() || h.city.toLowerCase() === areaFilter.toLowerCase()
+          );
+        }
+        if (q?.trim()) {
+          const query = q.trim().toLowerCase();
+          list = list.filter(
+            (h) => h.name.toLowerCase().includes(query) || h.area.toLowerCase().includes(query) || h.address.toLowerCase().includes(query)
+          );
+        }
+        if (lat && lng) {
+          const geoResults = this.geoSearch.searchNearby(
+            { latitude: Number(lat), longitude: Number(lng) },
+            list,
+            Number(radiusKm) || 25
+          );
+          return {
+            status: 200,
+            body: {
+              success: true,
+              data: geoResults.map((result) => {
+                const rooms = sharedRepo.rooms.filter((r) => r.hotel_id === result.hotel.id && r.is_active);
+                const rateKey = `hours_${durationHours}`;
+                const lowestRate = rooms.length ? Math.min(...rooms.map((r) => r.hourly_rates[rateKey] || 9999)) : null;
+                return { ...result, rooms, lowestRate, durationHours };
+              })
+            }
+          };
+        }
+        return {
+          status: 200,
+          body: {
+            success: true,
+            data: list.map((hotel) => {
+              const rooms = sharedRepo.rooms.filter((r) => r.hotel_id === hotel.id && r.is_active);
+              const rateKey = `hours_${durationHours}`;
+              const lowestRate = rooms.length ? Math.min(...rooms.map((r) => r.hourly_rates[rateKey] || 9999)) : null;
+              return { hotel, rooms, lowestRate, durationHours };
+            })
+          }
+        };
       }
       if (method === "POST" && path === "/api/v1/bookings/holds") {
         const { roomId, checkInDate, checkInTime, durationHours = 4, userId = "usr-guest" } = req.body || {};
@@ -22604,8 +23539,8 @@ var ApiRouter = class {
           specialRequest,
           couponCode
         } = req.body || {};
-        if (!holdId || !guestName || !guestPhone) {
-          return { status: 400, body: { success: false, error: { code: "INVALID_INPUT", message: "holdId, guestName, and guestPhone are required." } } };
+        if (!holdId || !guestName || !guestPhone || !paymentId) {
+          return { status: 400, body: { success: false, error: { code: "INVALID_INPUT", message: "holdId, guestName, guestPhone, and paymentId are required." } } };
         }
         const hold = sharedRepo.holds.find((h) => h.id === holdId);
         if (!hold) {
@@ -22687,19 +23622,35 @@ var ApiRouter = class {
         };
       }
       if (method === "GET" && path.match(/^\/api\/v1\/bookings\/[a-zA-Z0-9_-]+$/)) {
+        const user = await this.authenticate(req);
+        if (!user) {
+          return { status: 401, body: { success: false, error: { code: "UNAUTHORIZED", message: "Authentication required." } } };
+        }
         const bId = path.split("/").pop();
         const booking = sharedRepo.bookings.find((b) => b.id === bId || b.booking_code === bId);
         if (!booking) {
           return { status: 404, body: { success: false, error: { code: "BOOKING_NOT_FOUND", message: "Reservation not found." } } };
         }
+        const ownsBooking = booking.user_id === user.id;
+        const venueAccess = ["staff", "host"].includes(user.role) ? await this.canAccessVenue(user, booking.hotel_id, user.role === "staff") : false;
+        if (!ownsBooking && user.role !== "admin" && !venueAccess) {
+          return { status: 403, body: { success: false, error: { code: "FORBIDDEN", message: "Access denied for this reservation." } } };
+        }
         return { status: 200, body: { success: true, data: { booking } } };
       }
       if (method === "POST" && path.match(/^\/api\/v1\/bookings\/[a-zA-Z0-9_-]+\/cancel$/)) {
+        const user = await this.authenticate(req);
+        if (!user) {
+          return { status: 401, body: { success: false, error: { code: "UNAUTHORIZED", message: "Authentication required to cancel a booking." } } };
+        }
         const parts = path.split("/");
         const bId = parts[parts.length - 2];
         const booking = sharedRepo.bookings.find((b) => b.id === bId || b.booking_code === bId);
         if (!booking) {
           return { status: 404, body: { success: false, error: { code: "BOOKING_NOT_FOUND", message: "Reservation not found." } } };
+        }
+        if (user.role !== "admin" && booking.user_id !== user.id) {
+          return { status: 403, body: { success: false, error: { code: "FORBIDDEN", message: "You can only cancel your own bookings." } } };
         }
         if (booking.status === "cancelled") {
           return { status: 400, body: { success: false, error: { code: "ALREADY_CANCELLED", message: "Booking is already cancelled." } } };
@@ -22733,20 +23684,24 @@ var ApiRouter = class {
         };
       }
       if (method === "POST" && path === "/api/v1/securepass/verify") {
-        const { codeOrPin, venueId, staffId = "staff-01" } = req.body || {};
-        if (!codeOrPin) {
-          return { status: 400, body: { success: false, error: { code: "INVALID_INPUT", message: "QR token or PIN is required." } } };
+        const staff = await this.authenticate(req);
+        if (!staff || !["staff", "host", "admin"].includes(staff.role)) {
+          return { status: 401, body: { success: false, error: { code: "UNAUTHORIZED", message: "Staff or partner authentication required for SecurePass verification." } } };
+        }
+        const { codeOrPin, venueId } = req.body || {};
+        if (!codeOrPin || !venueId) {
+          return { status: 400, body: { success: false, error: { code: "INVALID_INPUT", message: "QR token or PIN and venueId are required." } } };
         }
         let cleanQuery = String(codeOrPin).trim();
         if (cleanQuery.startsWith("{") && cleanQuery.endsWith("}")) {
           try {
             const parsed = JSON.parse(cleanQuery);
-            cleanQuery = parsed.token || parsed.code || cleanQuery;
+            cleanQuery = parsed.token || cleanQuery;
           } catch {
           }
         }
         const booking = sharedRepo.bookings.find(
-          (b) => b.booking_code.toUpperCase() === cleanQuery.toUpperCase() || b.qr_token && b.qr_token.toUpperCase() === cleanQuery.toUpperCase() || b.checkin_pin === cleanQuery
+          (b) => b.qr_token && b.qr_token.toUpperCase() === cleanQuery.toUpperCase() || b.checkin_pin === cleanQuery
         );
         if (!booking) {
           return { status: 404, body: { success: false, error: { code: "INVALID_TOKEN", message: "Invalid SecurePass QR or PIN. No matching reservation found." } } };
@@ -22763,8 +23718,8 @@ var ApiRouter = class {
             }
           };
         }
-        if (venueId && booking.hotel_id !== venueId) {
-          return { status: 403, body: { success: false, error: { code: "WRONG_VENUE", message: `Wrong Venue! Pass belongs to ${booking.hotel?.name || "another hotel"}.` } } };
+        if (booking.hotel_id !== venueId || !await this.canAccessVenue(staff, booking.hotel_id, staff.role === "staff")) {
+          return { status: 403, body: { success: false, error: { code: "FORBIDDEN", message: "Staff access is not assigned to this venue." } } };
         }
         if (booking.qr_token_redeemed || booking.status === "checked_in") {
           return { status: 409, body: { success: false, error: { code: "ALREADY_REDEEMED", message: "Single-Use QR Dismissed: Token already redeemed for this stay." } } };
@@ -22774,6 +23729,9 @@ var ApiRouter = class {
         }
         if (booking.status === "checked_out") {
           return { status: 400, body: { success: false, error: { code: "STAY_COMPLETED", message: "Expired Reservation: Guest stay has already ended." } } };
+        }
+        if (booking.status !== "confirmed" || booking.payment_status !== "paid" || !this.isCheckInTimeEligible(booking)) {
+          return { status: 409, body: { success: false, error: { code: "CHECKIN_NOT_ELIGIBLE", message: "This paid reservation is outside its permitted check-in window." } } };
         }
         booking.status = "checked_in";
         booking.qr_token_redeemed = true;
@@ -22792,16 +23750,26 @@ var ApiRouter = class {
         };
       }
       if (method === "POST" && path === "/api/v1/securepass/check-out") {
+        const staff = await this.authenticate(req);
+        if (!staff || !["staff", "host", "admin"].includes(staff.role)) {
+          return { status: 401, body: { success: false, error: { code: "UNAUTHORIZED", message: "Staff or partner authentication required for check-out." } } };
+        }
         const { bookingId } = req.body || {};
         const booking = sharedRepo.bookings.find((b) => b.id === bookingId || b.booking_code === bookingId);
         if (!booking) {
           return { status: 404, body: { success: false, error: { code: "BOOKING_NOT_FOUND", message: "Reservation not found." } } };
+        }
+        if (!await this.canAccessVenue(staff, booking.hotel_id, staff.role === "staff")) {
+          return { status: 403, body: { success: false, error: { code: "FORBIDDEN", message: "Staff access is not assigned to this venue." } } };
         }
         if (booking.status === "checked_out") {
           return { status: 400, body: { success: false, error: { code: "ALREADY_CHECKED_OUT", message: "Guest has already completed check-out." } } };
         }
         if (booking.status === "cancelled") {
           return { status: 400, body: { success: false, error: { code: "BOOKING_CANCELLED", message: "Cannot checkout a cancelled reservation." } } };
+        }
+        if (booking.status !== "checked_in") {
+          return { status: 409, body: { success: false, error: { code: "CHECKIN_REQUIRED", message: "A guest must have a valid check-in before checkout." } } };
         }
         booking.status = "checked_out";
         booking.check_out_timestamp = (/* @__PURE__ */ new Date()).toISOString();
@@ -22815,43 +23783,44 @@ var ApiRouter = class {
         };
       }
       if (method === "POST" && path === "/api/v1/payments/create-order") {
-        const { bookingCode, amountPaise, customerEmail, customerPhone } = req.body || {};
-        const orderId = "order_sim_" + Math.random().toString(36).substring(2, 9);
-        const order = {
-          orderId,
-          bookingCode: bookingCode || "BK999",
-          amountPaise: amountPaise || 99900,
-          currency: "INR",
-          status: "created",
-          customerEmail: customerEmail || "guest@example.com",
-          customerPhone: customerPhone || "+91 98765 00000",
-          createdAt: (/* @__PURE__ */ new Date()).toISOString()
+        return {
+          status: 503,
+          body: {
+            success: false,
+            error: {
+              code: "PAYMENT_ORDER_UNAVAILABLE",
+              message: "Payment orders are disabled until a database-backed booking and server-verified amount are available."
+            }
+          }
         };
-        return { status: 201, body: { success: true, data: order } };
       }
       if (method === "POST" && path === "/api/v1/payments/webhooks/razorpay") {
         const rawSignature = req.headers["x-razorpay-signature"] || "";
-        const secret = process.env.RAZORPAY_WEBHOOK_SECRET || "test_webhook_secret";
-        const rawBody = typeof req.body === "string" ? req.body : JSON.stringify(req.body);
+        const secret = process.env.RAZORPAY_WEBHOOK_SECRET;
+        if (!secret || !req.rawBody || !rawSignature) {
+          return { status: 503, body: { success: false, error: { code: "WEBHOOK_NOT_CONFIGURED", message: "Webhook verification and durable storage are not configured." } } };
+        }
+        const rawBody = req.rawBody;
         const expected = (0, import_crypto3.createHmac)("sha256", secret).update(rawBody).digest("hex");
-        const signatureValid = rawSignature === expected || process.env.NODE_ENV !== "production";
+        const provided = /^[a-f0-9]{64}$/i.test(rawSignature) ? Buffer.from(rawSignature, "hex") : Buffer.alloc(0);
+        const expectedBytes = Buffer.from(expected, "hex");
+        const signatureValid = provided.length === expectedBytes.length && (0, import_crypto3.timingSafeEqual)(provided, expectedBytes);
         if (!signatureValid) {
           return { status: 400, body: { success: false, error: { code: "INVALID_SIGNATURE", message: "Signature verification failed." } } };
         }
-        const event = typeof req.body === "object" ? req.body : JSON.parse(rawBody);
-        const eventId = event.event_id || event.id || "evt_" + Math.random().toString(36).substring(2, 9);
-        if (sharedRepo.webhookInbox.has(eventId)) {
-          return { status: 200, body: { success: true, message: "Event already processed idempotently." } };
-        }
-        sharedRepo.webhookInbox.add(eventId);
-        return { status: 200, body: { success: true, message: "Webhook received and processed." } };
+        const eventId = req.headers["x-razorpay-event-id"];
+        if (!eventId) return { status: 400, body: { success: false, error: { code: "MISSING_EVENT_ID", message: "Razorpay event ID header is required." } } };
+        return { status: 503, body: { success: false, error: { code: "WEBHOOK_STORAGE_UNAVAILABLE", message: "Webhook verified, but no durable event inbox is configured; retry later." } } };
       }
       if (method === "GET" && path === "/api/v1/partners/earnings") {
-        const user = this.authenticate(req);
+        const user = await this.authenticate(req);
         if (!user) {
           return { status: 401, body: { success: false, error: { code: "UNAUTHORIZED", message: "Partner authorization required." } } };
         }
-        const hostHotels = sharedRepo.hotels.filter((h) => h.host_id === user.id || user.role === "admin" || user.role === "host");
+        if (!["host", "admin"].includes(user.role)) {
+          return { status: 403, body: { success: false, error: { code: "FORBIDDEN", message: "Verified partner access required." } } };
+        }
+        const hostHotels = sharedRepo.hotels.filter((h) => user.role === "admin" || h.host_id === user.id);
         const hotelIds = hostHotels.map((h) => h.id);
         const partnerBookings = sharedRepo.bookings.filter((b) => hotelIds.includes(b.hotel_id));
         const gross = partnerBookings.filter((b) => b.status !== "cancelled").reduce((acc, b) => acc + b.room_price, 0);
@@ -22876,8 +23845,12 @@ var ApiRouter = class {
         };
       }
       if (method === "POST" && path === "/api/v1/partners/properties") {
+        const user = await this.authenticate(req);
+        if (!user) return { status: 401, body: { success: false, error: { code: "UNAUTHORIZED", message: "Authentication required." } } };
+        if (!["host", "admin"].includes(user.role)) return { status: 403, body: { success: false, error: { code: "FORBIDDEN", message: "Partner access required." } } };
         const newHotel = {
           ...req.body,
+          host_id: user.id,
           id: "htl-" + Math.random().toString(36).substring(2, 9),
           status: "pending",
           rating: 5,
@@ -22888,6 +23861,9 @@ var ApiRouter = class {
         return { status: 201, body: { success: true, data: newHotel, message: "Property submitted for administrator review." } };
       }
       if (method === "GET" && path === "/api/v1/admin/overview") {
+        const user = await this.authenticate(req);
+        if (!user) return { status: 401, body: { success: false, error: { code: "UNAUTHORIZED", message: "Authentication required." } } };
+        if (user.role !== "admin") return { status: 403, body: { success: false, error: { code: "FORBIDDEN", message: "Administrator access required." } } };
         const totalGross = sharedRepo.bookings.filter((b) => b.status !== "cancelled").reduce((acc, b) => acc + b.total_amount, 0);
         return {
           status: 200,
@@ -22904,6 +23880,9 @@ var ApiRouter = class {
         };
       }
       if (method === "POST" && path.match(/^\/api\/v1\/admin\/properties\/[a-zA-Z0-9_-]+\/approve$/)) {
+        const user = await this.authenticate(req);
+        if (!user) return { status: 401, body: { success: false, error: { code: "UNAUTHORIZED", message: "Authentication required." } } };
+        if (user.role !== "admin") return { status: 403, body: { success: false, error: { code: "FORBIDDEN", message: "Administrator access required." } } };
         const propId = path.split("/")[5];
         const hotel = sharedRepo.hotels.find((h) => h.id === propId);
         if (!hotel) return { status: 404, body: { success: false, error: { code: "NOT_FOUND", message: "Property not found" } } };
@@ -22911,6 +23890,9 @@ var ApiRouter = class {
         return { status: 200, body: { success: true, data: hotel, message: "Property approved." } };
       }
       if (method === "POST" && path.match(/^\/api\/v1\/admin\/properties\/[a-zA-Z0-9_-]+\/reject$/)) {
+        const user = await this.authenticate(req);
+        if (!user) return { status: 401, body: { success: false, error: { code: "UNAUTHORIZED", message: "Authentication required." } } };
+        if (user.role !== "admin") return { status: 403, body: { success: false, error: { code: "FORBIDDEN", message: "Administrator access required." } } };
         const propId = path.split("/")[5];
         const hotel = sharedRepo.hotels.find((h) => h.id === propId);
         if (!hotel) return { status: 404, body: { success: false, error: { code: "NOT_FOUND", message: "Property not found" } } };
@@ -22918,6 +23900,9 @@ var ApiRouter = class {
         return { status: 200, body: { success: true, data: hotel, message: "Property rejected." } };
       }
       if (method === "POST" && path.match(/^\/api\/v1\/admin\/properties\/[a-zA-Z0-9_-]+\/suspend$/)) {
+        const user = await this.authenticate(req);
+        if (!user) return { status: 401, body: { success: false, error: { code: "UNAUTHORIZED", message: "Authentication required." } } };
+        if (user.role !== "admin") return { status: 403, body: { success: false, error: { code: "FORBIDDEN", message: "Administrator access required." } } };
         const propId = path.split("/")[5];
         const hotel = sharedRepo.hotels.find((h) => h.id === propId);
         if (!hotel) return { status: 404, body: { success: false, error: { code: "NOT_FOUND", message: "Property not found" } } };
@@ -22925,8 +23910,11 @@ var ApiRouter = class {
         return { status: 200, body: { success: true, data: hotel, message: "Property suspended." } };
       }
       if (method === "GET" && path === "/api/v1/system/state") {
-        const user = this.authenticate(req);
-        if (user && user.role !== "admin") {
+        const user = await this.authenticate(req);
+        if (!user) {
+          return { status: 401, body: { success: false, error: { code: "UNAUTHORIZED", message: "Authentication required." } } };
+        }
+        if (user.role !== "admin") {
           return { status: 403, body: { success: false, error: { code: "FORBIDDEN", message: "Admin access required to view raw system state." } } };
         }
         return {
@@ -23007,11 +23995,31 @@ var apiRouter = new ApiRouter();
 // src/backend/server.ts
 var PORT = Number(process.env.PORT || 4e3);
 var HOST = process.env.HOST || "0.0.0.0";
+var MAX_BODY_BYTES = 1024 * 1024;
+function assertProductionConfiguration() {
+  if (process.env.NODE_ENV !== "production") return;
+  const required = ["SUPABASE_URL", "SUPABASE_SECRET_KEY", "VITE_SUPABASE_ANON_KEY", "CORS_ALLOWED_ORIGINS", "RAZORPAY_KEY_ID", "RAZORPAY_KEY_SECRET", "RAZORPAY_WEBHOOK_SECRET"];
+  const missing = required.filter((key) => !process.env[key]?.trim());
+  if (missing.length) throw new Error(`Production backend configuration is incomplete: ${missing.join(", ")}`);
+}
 function startServer(port = PORT, host = HOST) {
+  assertProductionConfiguration();
   const server = (0, import_http.createServer)(async (req, res) => {
-    res.setHeader("Access-Control-Allow-Origin", "*");
+    const configuredOrigins = process.env.CORS_ALLOWED_ORIGINS?.split(",").map((value) => value.trim()).filter(Boolean) || [];
+    const defaultOrigins = ["http://localhost:5173", "http://127.0.0.1:5173", "https://realsnapslotlive.vercel.app", "https://realsnapslot.vercel.app", "https://snapslotcom.vercel.app"];
+    const allowedOrigins = [...configuredOrigins, ...defaultOrigins];
+    const requestOrigin = req.headers.origin;
+    const isOriginAllowed = requestOrigin && (allowedOrigins.includes(requestOrigin) || requestOrigin.endsWith(".vercel.app"));
+    if (isOriginAllowed) {
+      res.setHeader("Access-Control-Allow-Origin", requestOrigin);
+      res.setHeader("Vary", "Origin");
+    } else if (requestOrigin) {
+      res.writeHead(403, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({ success: false, error: { code: "ORIGIN_NOT_ALLOWED", message: "Origin is not allowed." } }));
+      return;
+    }
     res.setHeader("Access-Control-Allow-Methods", "GET, POST, PATCH, PUT, DELETE, OPTIONS");
-    res.setHeader("Access-Control-Allow-Headers", "Content-Type, Authorization, X-Requested-With, X-Razorpay-Signature");
+    res.setHeader("Access-Control-Allow-Headers", "Content-Type, Authorization, X-Requested-With, X-Razorpay-Signature, X-Razorpay-Event-Id");
     res.setHeader("Access-Control-Max-Age", "86400");
     if (req.method === "OPTIONS") {
       res.writeHead(204);
@@ -23026,16 +24034,29 @@ function startServer(port = PORT, host = HOST) {
       else if (Array.isArray(val)) query[key] = val[0];
     }
     const chunks = [];
+    let bodyBytes = 0;
+    let bodyTooLarge = false;
     req.on("data", (chunk) => chunks.push(chunk));
+    req.on("data", (chunk) => {
+      bodyBytes += chunk.length;
+      if (bodyBytes > MAX_BODY_BYTES) {
+        bodyTooLarge = true;
+        chunks.length = 0;
+        res.writeHead(413, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ success: false, error: { code: "BODY_TOO_LARGE", message: "Request body exceeds 1 MB." } }));
+        req.destroy();
+      }
+    });
     req.on("end", async () => {
+      if (bodyTooLarge) return;
       let body = null;
       const rawBuffer = Buffer.concat(chunks);
+      const rawBody = rawBuffer.toString("utf-8");
       if (rawBuffer.length > 0) {
-        const rawString = rawBuffer.toString("utf-8");
         try {
-          body = JSON.parse(rawString);
+          body = JSON.parse(rawBody);
         } catch {
-          body = rawString;
+          body = rawBody;
         }
       }
       const headers = {};
@@ -23049,6 +24070,7 @@ function startServer(port = PORT, host = HOST) {
         pathname,
         query,
         body,
+        rawBody,
         headers
       };
       try {

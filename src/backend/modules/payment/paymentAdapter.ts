@@ -18,7 +18,7 @@
  * 6. Transactional Outbox pattern for notifications & background tasks.
  */
 
-import { createHmac, randomBytes } from 'crypto';
+import { createHmac, timingSafeEqual } from 'crypto';
 
 export type PaymentState = 
   | 'created'
@@ -86,40 +86,104 @@ export class RazorpayAdapter implements IPaymentGatewayAdapter {
   private webhookSecret: string;
 
   constructor(keyId?: string, keySecret?: string, webhookSecret?: string) {
-    this.keyId = keyId || process.env.VITE_RAZORPAY_KEY_ID || 'rzp_test_snapslot_mock';
-    this.keySecret = keySecret || process.env.RAZORPAY_KEY_SECRET || 'rzp_secret_mock';
-    this.webhookSecret = webhookSecret || process.env.RAZORPAY_WEBHOOK_SECRET || 'wh_secret_mock';
+    this.keyId = keyId || process.env.RAZORPAY_KEY_ID || '';
+    this.keySecret = keySecret || process.env.RAZORPAY_KEY_SECRET || '';
+    this.webhookSecret = webhookSecret || process.env.RAZORPAY_WEBHOOK_SECRET || '';
+  }
+
+  private assertApiCredentials() {
+    if (!this.keyId || !this.keySecret) {
+      throw new Error('Razorpay API credentials are not configured.');
+    }
+  }
+
+  private async request<T>(path: string, init: RequestInit = {}): Promise<T> {
+    this.assertApiCredentials();
+    const response = await fetch(`https://api.razorpay.com/v1${path}`, {
+      ...init,
+      headers: {
+        Authorization: `Basic ${Buffer.from(`${this.keyId}:${this.keySecret}`).toString('base64')}`,
+        'Content-Type': 'application/json',
+        ...init.headers
+      },
+      signal: init.signal || AbortSignal.timeout(10000)
+    });
+    const payload = await response.json().catch(() => ({}));
+    if (!response.ok) {
+      const description = payload?.error?.description || payload?.error?.reason || 'Razorpay request failed.';
+      throw new Error(`Razorpay API error (${response.status}): ${description}`);
+    }
+    return payload as T;
   }
 
   public async createOrder(req: PaymentOrderRequest): Promise<PaymentOrderResponse> {
-    const orderId = 'order_' + randomBytes(8).toString('hex');
+    if (!Number.isSafeInteger(req.amountPaise) || req.amountPaise <= 0) {
+      throw new Error('Payment amount must be a positive integer in paise.');
+    }
+    if (req.currency !== 'INR' || !req.bookingCode?.trim()) {
+      throw new Error('A valid INR booking reference is required.');
+    }
+    const order = await this.request<{ id: string; amount: number; currency: string; status: string }>('/orders', {
+      method: 'POST',
+      body: JSON.stringify({
+        amount: req.amountPaise,
+        currency: req.currency,
+        receipt: req.bookingCode.trim().slice(0, 40),
+        notes: req.notes || {}
+      })
+    });
     return {
-      orderId,
+      orderId: order.id,
       gatewayName: 'razorpay',
-      amountPaise: req.amountPaise,
-      currency: 'INR',
-      status: 'created',
+      amountPaise: order.amount,
+      currency: order.currency,
+      status: order.status === 'created' ? 'created' : 'pending',
       keyId: this.keyId
     };
   }
 
   public verifyWebhookSignature(rawBody: string, signature: string, secret: string): boolean {
-    if (!signature) return false;
-    const computed = createHmac('sha256', secret || this.webhookSecret).update(rawBody).digest('hex');
-    return computed === signature;
+    const signingSecret = secret || this.webhookSecret;
+    if (!signingSecret || !/^[a-f0-9]{64}$/i.test(signature)) return false;
+    const expected = createHmac('sha256', signingSecret).update(rawBody).digest();
+    const supplied = Buffer.from(signature, 'hex');
+    return supplied.length === expected.length && timingSafeEqual(supplied, expected);
   }
 
   public async capturePayment(paymentId: string, amountPaise: number): Promise<{ success: boolean; state: PaymentState; error?: string }> {
-    return { success: true, state: 'captured' };
+    if (!/^pay_[A-Za-z0-9]+$/.test(paymentId) || !Number.isSafeInteger(amountPaise) || amountPaise <= 0) {
+      throw new Error('A valid Razorpay payment ID and positive amount in paise are required.');
+    }
+    const payment = await this.request<{ status: string; amount: number }>(`/payments/${encodeURIComponent(paymentId)}/capture`, {
+      method: 'POST',
+      body: JSON.stringify({ amount: amountPaise, currency: 'INR' })
+    });
+    if (payment.amount !== amountPaise) return { success: false, state: 'failed', error: 'Captured amount does not match the booking total.' };
+    return payment.status === 'captured'
+      ? { success: true, state: 'captured' }
+      : { success: false, state: 'pending', error: 'Razorpay has not confirmed capture.' };
   }
 
   public async refundPayment(paymentId: string, amountPaise: number, reason: string): Promise<{ success: boolean; refundId?: string; state: PaymentState }> {
-    const refundId = 'rfnd_' + randomBytes(8).toString('hex');
-    return { success: true, refundId, state: 'refunded' };
+    if (!/^pay_[A-Za-z0-9]+$/.test(paymentId) || !Number.isSafeInteger(amountPaise) || amountPaise <= 0) {
+      throw new Error('A valid Razorpay payment ID and positive refund amount in paise are required.');
+    }
+    const refund = await this.request<{ id: string; status: string }>(`/payments/${encodeURIComponent(paymentId)}/refund`, {
+      method: 'POST',
+      body: JSON.stringify({ amount: amountPaise, notes: { reason: reason.slice(0, 256) } })
+    });
+    const state: PaymentState = refund.status === 'processed' ? 'refunded' : 'refund_pending';
+    return { success: state === 'refunded', refundId: refund.id, state };
   }
 
   public async reconcilePayment(orderId: string): Promise<{ state: PaymentState; amountPaise: number; paymentId?: string }> {
-    return { state: 'captured', amountPaise: 99900, paymentId: 'pay_' + orderId.substring(6) };
+    if (!/^order_[A-Za-z0-9]+$/.test(orderId)) throw new Error('A valid Razorpay order ID is required.');
+    const result = await this.request<{ items: Array<{ id: string; amount: number; status: string }> }>(`/orders/${encodeURIComponent(orderId)}/payments`);
+    const captured = result.items?.find(payment => payment.status === 'captured');
+    if (captured) return { state: 'captured', amountPaise: captured.amount, paymentId: captured.id };
+    const latest = result.items?.[0];
+    if (latest?.status === 'failed') return { state: 'failed', amountPaise: latest.amount, paymentId: latest.id };
+    return { state: latest?.status === 'authorized' ? 'authorized' : 'pending', amountPaise: latest?.amount || 0, paymentId: latest?.id };
   }
 }
 
@@ -130,9 +194,6 @@ export class RazorpayAdapter implements IPaymentGatewayAdapter {
 export class PaymentReliabilityService {
   private static instance: PaymentReliabilityService;
   private adapter: IPaymentGatewayAdapter;
-
-  private webhookInbox: Map<string, { eventId: string; eventType: string; processedAt: Date }> = new Map();
-  private outboxQueue: OutboxMessage[] = [];
 
   private constructor() {
     this.adapter = new RazorpayAdapter();
@@ -158,63 +219,26 @@ export class PaymentReliabilityService {
    * Prohibits duplicate processing of the same gateway event ID
    */
   public async handleWebhook(event: WebhookEventPayload): Promise<{ processed: boolean; duplicate: boolean; message: string }> {
-    // 1. Check duplicate webhook event ID
-    if (this.webhookInbox.has(event.eventId)) {
-      return {
-        processed: false,
-        duplicate: true,
-        message: `Idempotent: Event ${event.eventId} already processed previously.`
-      };
+    if (!event.eventId?.trim() || !event.rawBody || !event.orderId || !event.paymentId) {
+      throw new Error('Webhook event is missing required identity fields.');
     }
-
-    // 2. Verify HMAC Signature
-    const isValid = this.adapter.verifyWebhookSignature(event.rawBody, event.rawSignature, 'wh_secret_mock');
+    const isValid = this.adapter.verifyWebhookSignature(event.rawBody, event.rawSignature, process.env.RAZORPAY_WEBHOOK_SECRET || '');
     if (!isValid) {
       throw new Error(`InvalidWebhookSignature: Signature mismatch for event ${event.eventId}`);
     }
-
-    // 3. Mark processed in inbox
-    this.webhookInbox.set(event.eventId, {
-      eventId: event.eventId,
-      eventType: event.eventType,
-      processedAt: new Date()
-    });
-
-    // 4. Emit to transactional outbox
-    this.enqueueOutbox('payment', event.orderId, event.eventType, {
-      paymentId: event.paymentId,
-      amountPaise: event.amountPaise
-    });
-
-    return {
-      processed: true,
-      duplicate: false,
-      message: `Event ${event.eventId} durably recorded and processed.`
-    };
+    throw new Error('Webhook signature verified, but durable inbox storage is not configured. The event was not processed.');
   }
 
   /**
    * Transactional Outbox for reliable downstream delivery
    */
   public enqueueOutbox(aggregateType: 'booking' | 'payment' | 'refund', aggregateId: string, eventType: string, payload: any) {
-    this.outboxQueue.push({
-      id: 'out_' + randomBytes(8).toString('hex'),
-      aggregateType,
-      aggregateId,
-      eventType,
-      payload,
-      status: 'pending',
-      retryCount: 0,
-      createdAt: new Date()
-    });
+    void aggregateType; void aggregateId; void eventType; void payload;
+    throw new Error('Durable outbox storage is not configured.');
   }
 
   public getOutboxStats() {
-    return {
-      totalMessages: this.outboxQueue.length,
-      pending: this.outboxQueue.filter(m => m.status === 'pending').length,
-      delivered: this.outboxQueue.filter(m => m.status === 'delivered').length
-    };
+    throw new Error('Durable outbox storage is not configured.');
   }
 }
 

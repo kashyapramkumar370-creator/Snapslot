@@ -4,7 +4,7 @@ import QRCode from 'qrcode';
 import { 
   CheckCircle2, MapPin, KeyRound, ArrowRight, Printer, 
   QrCode, Copy, Check, ShieldCheck, Sparkles, User, Phone,
-  Wifi, Monitor, BookOpen, Gamepad2, Info
+  Wifi, Monitor, BookOpen, Gamepad2, Info, Navigation
 } from 'lucide-react';
 import { useAppStore } from '@/services/store';
 import { formatCurrency } from '@/lib/utils';
@@ -252,6 +252,23 @@ export const Confirmation: React.FC = () => {
                   <MapPin className="w-3.5 h-3.5 text-blue-600 shrink-0" />
                   {hotel.address}, {hotel.area}, {hotel.city}
                 </p>
+                {hotel.phone && (
+                  <p className="text-xs text-slate-600 flex items-center gap-1 mt-1 font-medium">
+                    <Phone className="w-3.5 h-3.5 text-blue-600 shrink-0" />
+                    <a href={`tel:${hotel.phone}`} className="text-blue-700 font-bold hover:underline">{hotel.phone}</a>
+                  </p>
+                )}
+                {hotel.latitude && hotel.longitude && (
+                  <a
+                    href={`https://www.google.com/maps/dir/?api=1&destination=${hotel.latitude},${hotel.longitude}`}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-1.5 text-xs font-bold text-emerald-700 hover:text-emerald-900 mt-2"
+                  >
+                    <Navigation className="w-3.5 h-3.5" />
+                    Get Directions →
+                  </a>
+                )}
               </div>
 
               <div>
@@ -284,7 +301,9 @@ export const Confirmation: React.FC = () => {
             </div>
 
             <div className="pt-2 flex items-center justify-between text-xs font-medium border-t border-slate-200">
-              <span className="text-slate-500">Total Amount Paid:</span>
+              <span className="text-slate-500">
+                {booking.payment_status === 'pending' ? 'Amount to Pay at Hotel Reception:' : 'Total Amount Paid via QR:'}
+              </span>
               <span className="text-xl font-bold font-serif text-slate-900">{formatCurrency(booking.total_amount)}</span>
             </div>
 

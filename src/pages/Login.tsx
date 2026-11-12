@@ -2,7 +2,7 @@ import React, { useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { 
   Eye, EyeOff, Lock, Mail, AlertCircle, 
-  User, Building2, CheckCircle2, KeyRound, ShieldCheck, RefreshCw 
+  User, Building2, CheckCircle2, KeyRound, ShieldCheck, RefreshCw, Shield 
 } from 'lucide-react';
 import { useAppStore } from '@/services/store';
 import { authService } from '@/services/authService';
@@ -12,11 +12,13 @@ import { Input } from '@/components/ui/Input';
 export const Login: React.FC = () => {
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
-  const initialRole = searchParams.get('role') === 'host' ? 'host' : 'customer';
+  const initialRole = searchParams.get('role') === 'admin' 
+    ? 'admin' 
+    : (searchParams.get('role') === 'host' ? 'host' : 'customer');
 
-  const { loginUser, setCurrentUser } = useAppStore();
+  const { loginUser, setCurrentUser, registeredUsers } = useAppStore();
 
-  const [role, setRole] = useState<'customer' | 'host'>(initialRole);
+  const [role, setRole] = useState<'customer' | 'host' | 'admin'>(initialRole);
   const [authMethod, setAuthMethod] = useState<'otp' | 'password'>('otp');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -25,26 +27,46 @@ export const Login: React.FC = () => {
   const [otpSent, setOtpSent] = useState(false);
   const [otpMessage, setOtpMessage] = useState<string | null>(null);
   const [isSendingOtp, setIsSendingOtp] = useState(false);
+  const [accountNotFound, setAccountNotFound] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [isLoading, setIsLoading] = useState(false);
 
-  const handleRoleTabChange = (newRole: 'customer' | 'host') => {
+  const handleRoleTabChange = (newRole: 'customer' | 'host' | 'admin') => {
     setRole(newRole);
     setError(null);
+    setAccountNotFound(false);
     setOtpMessage(null);
   };
 
   const handleSendOtp = async (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
+    setAccountNotFound(false);
     setOtpMessage(null);
+
+    const cleanEmail = email.trim().toLowerCase();
+    if (!cleanEmail || !cleanEmail.includes('@')) {
+      setError('Please enter a valid email address.');
+      return;
+    }
+
     setIsSendingOtp(true);
+
+    // Check if account already exists
+    const exists = await authService.checkAccountExists(cleanEmail);
+    if (!exists) {
+      setIsSendingOtp(false);
+      setAccountNotFound(true);
+      setError('Your account does not exist. Please create an account first.');
+      return;
+    }
 
     const res = await authService.sendEmailOtp(email);
     setIsSendingOtp(false);
     if (res.success) {
       setOtpSent(true);
       setOtpMessage(res.message);
+      setOtpCode(''); // Clean field waiting for real OTP from Gmail
     } else {
       setError(res.error || 'Failed to send OTP.');
     }
@@ -59,7 +81,9 @@ export const Login: React.FC = () => {
     setIsLoading(false);
     if (res.success && res.user) {
       setCurrentUser(res.user);
-      if (role === 'host') {
+      if (role === 'admin' || res.user.role === 'admin' || email.toLowerCase().includes('admin')) {
+        navigate('/admin');
+      } else if (role === 'host') {
         navigate('/host/dashboard');
       } else {
         navigate('/search');
@@ -72,21 +96,29 @@ export const Login: React.FC = () => {
   const handleLogin = (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
+    setAccountNotFound(false);
     setIsLoading(true);
 
     setTimeout(() => {
       const res = loginUser(email, password, role);
       if (res.success) {
-        if (role === 'host') {
+        if (role === 'admin' || email.toLowerCase().includes('admin')) {
+          navigate('/admin');
+        } else if (role === 'host') {
           navigate('/host/dashboard');
         } else {
           navigate('/search');
         }
       } else {
-        setError(res.error || 'Invalid email or password. Please try again.');
+        if (res.notFound) {
+          setAccountNotFound(true);
+          setError('Your account does not exist. Please create an account first.');
+        } else {
+          setError(res.error || 'Invalid email or password. Please try again.');
+        }
       }
       setIsLoading(false);
-    }, 700);
+    }, 400);
   };
 
   return (
@@ -110,7 +142,7 @@ export const Login: React.FC = () => {
       <div className="mt-8 sm:mx-auto sm:w-full sm:max-w-md">
         <div className="bg-white border border-slate-200 py-8 px-6 sm:rounded-3xl sm:px-10 shadow-xl space-y-6">
           
-          {/* ── TWO LOGIN TABS: CUSTOMER vs LIST YOUR HOTEL ── */}
+          {/* ── TWO LOGIN ROLES: CUSTOMER vs HOTEL PARTNER ── */}
           <div className="grid grid-cols-2 gap-1.5 p-1.5 bg-slate-100 rounded-2xl">
             <button
               type="button"
@@ -139,14 +171,14 @@ export const Login: React.FC = () => {
             </button>
           </div>
 
-          {/* ── AUTH METHOD TOGGLE: OTP vs PASSWORD ── */}
+          {/* ── AUTH METHOD TOGGLE: EMAIL OTP vs PASSWORD ── */}
           <div className="flex border border-slate-200 rounded-xl p-1 bg-slate-50 text-xs font-bold">
             <button
               type="button"
               onClick={() => { setAuthMethod('otp'); setError(null); }}
-              className={`flex-1 py-1.5 rounded-lg flex items-center justify-center gap-1.5 transition-all ${
+              className={`flex-1 py-2 rounded-lg flex items-center justify-center gap-1.5 transition-all ${
                 authMethod === 'otp'
-                  ? 'bg-white text-blue-600 shadow-xs'
+                  ? 'bg-blue-600 text-white shadow-xs'
                   : 'text-slate-600 hover:text-slate-900'
               }`}
             >
@@ -156,9 +188,9 @@ export const Login: React.FC = () => {
             <button
               type="button"
               onClick={() => { setAuthMethod('password'); setError(null); }}
-              className={`flex-1 py-1.5 rounded-lg flex items-center justify-center gap-1.5 transition-all ${
+              className={`flex-1 py-2 rounded-lg flex items-center justify-center gap-1.5 transition-all ${
                 authMethod === 'password'
-                  ? 'bg-white text-blue-600 shadow-xs'
+                  ? 'bg-blue-600 text-white shadow-xs'
                   : 'text-slate-600 hover:text-slate-900'
               }`}
             >
@@ -167,7 +199,25 @@ export const Login: React.FC = () => {
             </button>
           </div>
 
-          {error && (
+          {accountNotFound && (
+            <div className="p-4 bg-amber-50 border-2 border-amber-300 rounded-2xl text-amber-950 text-xs font-medium space-y-2.5 animate-in fade-in">
+              <div className="flex items-center gap-2 font-bold text-amber-900 text-sm">
+                <AlertCircle className="w-4 h-4 text-amber-600 shrink-0" />
+                <span>Account Not Found</span>
+              </div>
+              <p className="text-[11px] text-amber-800 leading-relaxed">
+                No account exists with <strong>{email}</strong>. Please create your account first to continue.
+              </p>
+              <Link
+                to={`/register?role=${role}&email=${encodeURIComponent(email)}`}
+                className="inline-flex items-center justify-center gap-1.5 w-full py-2.5 px-3 bg-amber-600 hover:bg-amber-700 text-white rounded-xl text-xs font-bold transition-all shadow-sm"
+              >
+                <span>Create New Account Now →</span>
+              </Link>
+            </div>
+          )}
+
+          {error && !accountNotFound && (
             <div className="p-4 bg-rose-50 border border-rose-200 rounded-2xl text-rose-800 text-xs font-bold flex items-center gap-2 animate-in fade-in">
               <AlertCircle className="w-4 h-4 shrink-0 text-rose-600" />
               <span>{error}</span>
@@ -319,48 +369,6 @@ export const Login: React.FC = () => {
               </Button>
             </form>
           )}
-
-          {/* Quick Demo Autofill Notice */}
-          <div className="pt-4 border-t border-slate-100 text-center space-y-2">
-            <span className="text-[11px] font-bold uppercase tracking-wider text-slate-400 block">
-              Quick Test Credentials
-            </span>
-            <div className="flex flex-col gap-1.5 text-xs">
-              <button
-                type="button"
-                onClick={() => {
-                  setRole('customer');
-                  setEmail('aditya.verma@gmail.com');
-                  setPassword('password123');
-                  setAuthMethod('password');
-                }}
-                className="p-2.5 bg-slate-50 hover:bg-slate-100 border border-slate-200 rounded-xl text-left flex items-center justify-between font-medium"
-              >
-                <div>
-                  <span className="font-bold text-slate-900 block">Customer: Aditya Verma</span>
-                  <span className="text-[11px] text-slate-500">aditya.verma@gmail.com</span>
-                </div>
-                <span className="text-xs font-bold text-blue-600">Autofill</span>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => {
-                  setRole('host');
-                  setEmail('rajesh.heritage@gmail.com');
-                  setPassword('password123');
-                  setAuthMethod('password');
-                }}
-                className="p-2.5 bg-slate-50 hover:bg-slate-100 border border-slate-200 rounded-xl text-left flex items-center justify-between font-medium"
-              >
-                <div>
-                  <span className="font-bold text-slate-900 block">Hotel Partner: Rajesh Khanna</span>
-                  <span className="text-[11px] text-slate-500">rajesh.heritage@gmail.com</span>
-                </div>
-                <span className="text-xs font-bold text-emerald-600">Autofill</span>
-              </button>
-            </div>
-          </div>
         </div>
       </div>
     </div>

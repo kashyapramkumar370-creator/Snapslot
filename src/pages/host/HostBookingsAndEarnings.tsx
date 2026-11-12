@@ -16,7 +16,7 @@ const MARKETING_FUND_RATE = 0.03;     // 3% marketing contribution
 const PLATFORM_SERVICE_RATE = PLATFORM_COMMISSION_RATE - GATEWAY_FEE_RATE - MARKETING_FUND_RATE; // 10%
 
 export const HostBookings: React.FC = () => {
-  const { hotels, bookings, currentUser } = useAppStore();
+  const { hotels, bookings, currentUser, updateBookingStatus, markCashCollected } = useAppStore();
   const hostHotels = hotels.filter(h => h.host_id === currentUser?.id || currentUser?.role === 'admin');
   const hotelIds = hostHotels.map(h => h.id);
   const hostBookings = bookings.filter(b => hotelIds.includes(b.hotel_id));
@@ -26,7 +26,7 @@ export const HostBookings: React.FC = () => {
       <div className="max-w-6xl mx-auto space-y-6">
         <div>
           <h1 className="text-2xl font-bold text-white">All Property Reservations</h1>
-          <p className="text-xs text-slate-400 mt-1">Review guest arrivals, assigned slot timings, and status.</p>
+          <p className="text-xs text-slate-400 mt-1">Review guest arrivals, assigned slot timings, manage check-in/out, and track SnapSlot commission.</p>
         </div>
 
         <div className="bg-[#0E1424] border border-[#1E293B] rounded-2xl overflow-hidden">
@@ -38,9 +38,10 @@ export const HostBookings: React.FC = () => {
                 <th className="p-4">Date & Slot</th>
                 <th className="p-4">Duration</th>
                 <th className="p-4">Payment Method</th>
-                <th className="p-4">Commission (Owed to SnapSlot)</th>
+                <th className="p-4">Commission (SnapSlot 15%)</th>
                 <th className="p-4">Net Hotel Payout</th>
                 <th className="p-4">Status</th>
+                <th className="p-4 text-right">Reservation Actions</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-[#1E293B]">
@@ -104,6 +105,34 @@ export const HostBookings: React.FC = () => {
                         <Badge variant={b.status === 'confirmed' ? 'blue' : b.status === 'checked_in' ? 'emerald' : 'slate'}>
                           {b.status.replace('_', ' ')}
                         </Badge>
+                      </td>
+                      <td className="p-4 text-right">
+                        <div className="flex items-center justify-end gap-1.5 flex-wrap">
+                          {b.status === 'confirmed' && (
+                            <button
+                              onClick={() => updateBookingStatus(b.id, 'checked_in')}
+                              className="px-2 py-1 rounded bg-emerald-600 hover:bg-emerald-700 text-white text-[10px] font-bold shadow-xs"
+                            >
+                              Check In
+                            </button>
+                          )}
+                          {isPayAtHotel && b.payment_status !== 'paid' && (
+                            <button
+                              onClick={() => markCashCollected(b.id)}
+                              className="px-2 py-1 rounded bg-amber-600 hover:bg-amber-700 text-white text-[10px] font-bold shadow-xs"
+                            >
+                              Mark Cash Paid
+                            </button>
+                          )}
+                          {b.status === 'checked_in' && (
+                            <button
+                              onClick={() => updateBookingStatus(b.id, 'checked_out')}
+                              className="px-2 py-1 rounded bg-slate-700 hover:bg-slate-600 text-white text-[10px] font-bold shadow-xs"
+                            >
+                              Check Out
+                            </button>
+                          )}
+                        </div>
                       </td>
                     </tr>
                   );
