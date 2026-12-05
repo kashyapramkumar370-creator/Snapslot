@@ -1,11 +1,9 @@
 import React, { useState, useEffect } from 'react';
 import { useParams, useNavigate, Link } from 'react-router-dom';
-import { 
-  ShieldCheck, Clock, MapPin, AlertCircle, 
-  CreditCard, Smartphone, CheckCircle2, Lock, 
-  Luggage, Sparkles, Coffee, Building2, Loader2, ArrowRight, Check 
+import {
+  ShieldCheck, Clock, MapPin, AlertCircle,
+  CheckCircle2, Lock, Luggage, Sparkles, Coffee, Building2, Coins, ChevronDown, ChevronUp
 } from 'lucide-react';
-import QRCode from 'qrcode';
 import { useAppStore } from '@/services/store';
 import { formatCurrency, calculateCheckoutTime } from '@/lib/utils';
 import { Button } from '@/components/ui/Button';
@@ -23,6 +21,7 @@ export const Checkout: React.FC = () => {
   const [guestName, setGuestName] = useState(currentUser?.full_name || '');
   const [guestEmail, setGuestEmail] = useState(currentUser?.email || '');
   const [guestPhone, setGuestPhone] = useState(currentUser?.phone || '');
+  const [guestDetailsEdited, setGuestDetailsEdited] = useState(false);
   const [adultsCount, setAdultsCount] = useState(1);
   const [childrenCount, setChildrenCount] = useState(0);
   const [specialRequest, setSpecialRequest] = useState('');
@@ -30,11 +29,11 @@ export const Checkout: React.FC = () => {
   const [couponCode, setCouponCode] = useState('');
   const [appliedCoupon, setAppliedCoupon] = useState<string | null>(null);
   const [couponError, setCouponError] = useState<string | null>(null);
-  const [paymentMethod, setPaymentMethod] = useState<'upi' | 'pay_at_hotel'>('upi');
-  const [upiRefNumber, setUpiRefNumber] = useState<string>('');
-  const [hasPaidUpi, setHasPaidUpi] = useState<boolean>(false);
-  const [dynamicQrUrl, setDynamicQrUrl] = useState<string>('');
-  const [verifyingStage, setVerifyingStage] = useState<string | null>(null);
+  const [paymentMethod, setPaymentMethod] = useState<'pay_at_hotel' | 'wallet_credits'>('pay_at_hotel');
+
+  // Wallet credits toggle
+  const [useWalletCredits, setUseWalletCredits] = useState(false);
+  const [walletCreditsInput, setWalletCreditsInput] = useState<number>(0);
 
   // Optional add-ons
   const [includeLuggageAddon, setIncludeLuggageAddon] = useState(false);
@@ -43,6 +42,15 @@ export const Checkout: React.FC = () => {
   const [isProcessing, setIsProcessing] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [secondsRemaining, setSecondsRemaining] = useState<number>(600);
+
+  const walletBalance = currentUser?.wallet_balance || 0;
+
+  useEffect(() => {
+    if (!currentUser || guestDetailsEdited) return;
+    setGuestName(currentUser.full_name || '');
+    setGuestEmail(currentUser.email || '');
+    setGuestPhone(currentUser.phone || '');
+  }, [currentUser?.id, currentUser?.full_name, currentUser?.email, currentUser?.phone, guestDetailsEdited]);
 
   useEffect(() => {
     if (!hold) return;
@@ -84,7 +92,7 @@ export const Checkout: React.FC = () => {
   const rateKey = `hours_${hold.duration_hours}` as keyof typeof room.hourly_rates;
   const basePrice = room.hourly_rates[rateKey] || 999;
   
-  // Extra guest charge beyond 1 adult: ₹300 per extra adult/child beyond standard room single occupancy
+  // Extra guest charge beyond 1 adult
   const extraGuestsCount = Math.max(0, (adultsCount + childrenCount) - 1);
   const extraGuestFeePerPerson = room.extra_guest_charge || 300;
   const extraGuestTotal = extraGuestsCount * extraGuestFeePerPerson;
@@ -93,28 +101,18 @@ export const Checkout: React.FC = () => {
   const taxes = Math.round(roomSubtotal * 0.12);
   const platformFee = 49;
   const addonTotal = (includeLuggageAddon ? 79 : 0) + (includeGroomingKit ? 49 : 0);
-  const discount = appliedCoupon === 'SNAPFIRST' ? 100 : 0;
-  const totalAmount = roomSubtotal + taxes + platformFee + addonTotal - discount;
+  const couponDiscount = appliedCoupon === 'SNAPFIRST' ? 100 : 0;
+  const preWalletTotal = roomSubtotal + taxes + platformFee + addonTotal - couponDiscount;
+
+  // Wallet: cap at 50% of pre-wallet total or available balance
+  const maxWalletUsable = Math.min(walletBalance, Math.floor(preWalletTotal * 0.5));
+  const walletDeduction = useWalletCredits
+    ? Math.min(walletCreditsInput || walletBalance, maxWalletUsable)
+    : 0;
+  const totalAmount = Math.max(0, preWalletTotal - walletDeduction);
+  const isFullyPaidByWallet = walletDeduction >= preWalletTotal;
+
   const checkoutTime = calculateCheckoutTime(hold.check_in_time, hold.duration_hours);
-
-  useEffect(() => {
-    if (!totalAmount) return;
-    const upiPayload = `upi://pay?pa=8115620663@ibl&pn=ATHARV%20KUMAR&am=${totalAmount}&cu=INR&tn=SnapSlot%20Pass%20${hold.id}&mode=02&purpose=00`;
-    QRCode.toDataURL(upiPayload, {
-      width: 320,
-      margin: 1,
-      color: {
-        dark: '#0f172a',
-        light: '#FFFFFF'
-      }
-    }).then(url => {
-      setDynamicQrUrl(url);
-    }).catch(err => {
-      console.error('Failed to generate dynamic locked QR', err);
-    });
-  }, [totalAmount, hold?.id]);
-
-  const upiDeepLink = `upi://pay?pa=8115620663@ibl&pn=ATHARV%20KUMAR&am=${totalAmount}&cu=INR&tn=SnapSlot%20Pass%20${hold.id}&mode=02&purpose=00`;
 
   const applyCoupon = () => {
     setCouponError(null);
@@ -136,38 +134,25 @@ export const Checkout: React.FC = () => {
       return;
     }
 
-    // STRICT PAYMENT ENFORCEMENT:
-    // If online QR / UPI is chosen, guest MUST have transferred and provided UTR or checked confirmation
-    if (paymentMethod === 'upi') {
-      const cleanUtr = upiRefNumber.trim();
-      if (!cleanUtr || cleanUtr.length < 6) {
-        setErrorMessage('Payment Required: Please scan the QR code to pay via UPI and enter your 12-digit UPI Reference / UTR Number before proceeding.');
-        return;
-      }
-      if (!hasPaidUpi) {
-        setErrorMessage('Please confirm that you have completed the UPI payment on your app.');
-        return;
-      }
+    // Check wallet-only: needs sufficient balance
+    if (isFullyPaidByWallet && walletBalance < preWalletTotal) {
+      setErrorMessage('Insufficient SnapCoins balance for full payment.');
+      return;
+    }
+
+    // If not fully wallet-paid and not pay-at-hotel, block
+    if (!isFullyPaidByWallet && paymentMethod === 'wallet_credits') {
+      setErrorMessage('Insufficient balance for wallet-only payment. Add more SnapCoins or choose Pay at Hotel.');
+      return;
     }
 
     setIsProcessing(true);
     setErrorMessage(null);
 
     try {
-      if (paymentMethod === 'upi') {
-        setVerifyingStage('Connecting to Banking Gateway & NPCI Network...');
-        await new Promise(r => setTimeout(r, 600));
-        setVerifyingStage(`Verifying UTR #${upiRefNumber.trim()} for ₹${totalAmount} transfer to ATHARV KUMAR...`);
-        await new Promise(r => setTimeout(r, 800));
-        setVerifyingStage('✓ Payment Verified! Unlocking Your SecurePass...');
-        await new Promise(r => setTimeout(r, 500));
-      } else {
-        await new Promise(r => setTimeout(r, 700));
-      }
+      await new Promise(r => setTimeout(r, 250));
 
-      const simulatedPaymentId = paymentMethod === 'pay_at_hotel'
-        ? 'pay_at_hotel_' + Math.random().toString(36).substring(2, 12)
-        : 'upi_utr_' + upiRefNumber.trim();
+      const payId = isFullyPaidByWallet ? 'wallet_credits' : 'pay_at_hotel_demo';
 
       const result = confirmBooking({
         holdId: hold.id,
@@ -178,21 +163,21 @@ export const Checkout: React.FC = () => {
         childrenCount,
         specialRequest: specialRequest.trim() || undefined,
         couponCode: appliedCoupon || undefined,
-        paymentId: simulatedPaymentId
+        paymentId: payId,
+        useWalletCredits,
+        walletCreditsToUse: walletDeduction,
       });
 
       if (!result.success || !result.booking) {
         setErrorMessage(result.error || 'Booking verification failed.');
         setIsProcessing(false);
-        setVerifyingStage(null);
         return;
       }
 
       navigate(`/confirmation/${result.booking.id}`);
     } catch (e) {
-      setErrorMessage('Payment verification failed. Please try again.');
+      setErrorMessage('Could not create the reservation. Please retry.');
       setIsProcessing(false);
-      setVerifyingStage(null);
     }
   };
 
@@ -243,7 +228,7 @@ export const Checkout: React.FC = () => {
                   </label>
                   <Input
                     value={guestName}
-                    onChange={(e) => setGuestName(e.target.value)}
+                    onChange={(e) => { setGuestDetailsEdited(true); setGuestName(e.target.value); }}
                     placeholder="e.g. Aditya Verma"
                     required
                   />
@@ -255,7 +240,7 @@ export const Checkout: React.FC = () => {
                   </label>
                   <Input
                     value={guestPhone}
-                    onChange={(e) => setGuestPhone(e.target.value)}
+                    onChange={(e) => { setGuestDetailsEdited(true); setGuestPhone(e.target.value); }}
                     placeholder="+91 98765 43210"
                     required
                   />
@@ -268,7 +253,7 @@ export const Checkout: React.FC = () => {
                   <Input
                     type="email"
                     value={guestEmail}
-                    onChange={(e) => setGuestEmail(e.target.value)}
+                    onChange={(e) => { setGuestDetailsEdited(true); setGuestEmail(e.target.value); }}
                     placeholder="aditya@example.com"
                   />
                 </div>
@@ -346,7 +331,7 @@ export const Checkout: React.FC = () => {
                   <div className="flex items-center gap-3">
                     <Sparkles className="w-5 h-5 text-[#C47759]" />
                     <div>
-                      <span className="text-xs font-bold text-[#252923] block">Freshen-up Dental & Shower Kit (+₹49)</span>
+                      <span className="text-xs font-bold text-[#252923] block">Freshen-up Dental &amp; Shower Kit (+₹49)</span>
                       <span className="text-[11px] text-[#70736B]">Sealed hygiene pack ready in room upon check-in</span>
                     </div>
                   </div>
@@ -360,6 +345,73 @@ export const Checkout: React.FC = () => {
               </div>
             </div>
 
+            {/* ── SNAPCOINS / WALLET CREDITS SECTION ── */}
+            {walletBalance > 0 && (
+              <div className="bg-amber-50 border border-amber-200 rounded-3xl p-5 sm:p-6 shadow-xs space-y-3">
+                <div className="flex items-center justify-between">
+                  <div className="flex items-center gap-2">
+                    <Coins className="w-5 h-5 text-amber-600" />
+                    <div>
+                      <p className="text-sm font-extrabold text-amber-900">Use SnapCoins (Wallet Credits)</p>
+                      <p className="text-[11px] text-amber-700">
+                        You have <span className="font-black">{walletBalance} Coins = {formatCurrency(walletBalance)}</span>. Use up to 50% of bill.
+                      </p>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setUseWalletCredits(!useWalletCredits);
+                      if (!useWalletCredits) setWalletCreditsInput(maxWalletUsable);
+                      else setWalletCreditsInput(0);
+                    }}
+                    className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors focus:outline-none ${
+                      useWalletCredits ? 'bg-amber-500' : 'bg-slate-200'
+                    }`}
+                  >
+                    <span className={`inline-block h-4 w-4 rounded-full bg-white shadow-sm transform transition-transform ${
+                      useWalletCredits ? 'translate-x-6' : 'translate-x-1'
+                    }`} />
+                  </button>
+                </div>
+
+                {useWalletCredits && (
+                  <div className="space-y-2 pt-1">
+                    <div className="flex items-center gap-2">
+                      <label className="text-xs font-bold text-amber-900 w-36 shrink-0">
+                        Coins to use:
+                      </label>
+                      <input
+                        type="number"
+                        min={1}
+                        max={maxWalletUsable}
+                        value={walletCreditsInput}
+                        onChange={(e) => setWalletCreditsInput(Math.min(Number(e.target.value), maxWalletUsable))}
+                        className="flex-1 bg-white border border-amber-300 rounded-xl px-3 py-1.5 text-xs font-bold text-amber-900 focus:outline-none focus:ring-2 focus:ring-amber-400/50"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setWalletCreditsInput(maxWalletUsable)}
+                        className="text-[11px] font-bold text-amber-800 bg-amber-100 hover:bg-amber-200 px-2.5 py-1.5 rounded-lg border border-amber-300 whitespace-nowrap"
+                      >
+                        Use Max ({maxWalletUsable})
+                      </button>
+                    </div>
+                    <div className="flex items-center justify-between text-xs text-amber-800 bg-amber-100/80 px-3 py-2 rounded-xl border border-amber-200">
+                      <span className="font-bold">Wallet discount applied:</span>
+                      <span className="font-black text-emerald-700">-{formatCurrency(walletDeduction)}</span>
+                    </div>
+                    {isFullyPaidByWallet && (
+                      <div className="flex items-center gap-1.5 text-[11px] font-bold text-emerald-800 bg-emerald-50 px-3 py-2 rounded-xl border border-emerald-200">
+                        <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+                        Fully paid by SnapCoins — no payment at hotel needed!
+                      </div>
+                    )}
+                  </div>
+                )}
+              </div>
+            )}
+
             {/* Payment Method */}
             <div className="bg-white border border-[#E8E5DD] rounded-3xl p-6 sm:p-8 shadow-xs space-y-4">
               <div className="flex items-center justify-between">
@@ -369,167 +421,70 @@ export const Checkout: React.FC = () => {
                     Choose how you want to pay for your stay.
                   </p>
                 </div>
-                <span className="text-[10px] font-bold uppercase tracking-wider text-emerald-800 bg-emerald-50 px-2.5 py-1 rounded-full border border-emerald-200">
-                  Secure Checkout
-                </span>
+                {!isFullyPaidByWallet && (
+                  <span className="text-[10px] font-bold uppercase tracking-wider text-amber-800 bg-amber-50 px-2.5 py-1 rounded-full border border-amber-200">
+                    Pay at property · unpaid
+                  </span>
+                )}
+                {isFullyPaidByWallet && (
+                  <span className="text-[10px] font-bold uppercase tracking-wider text-emerald-800 bg-emerald-50 px-2.5 py-1 rounded-full border border-emerald-200">
+                    Paid via SnapCoins ✓
+                  </span>
+                )}
               </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
-                {/* 1. UPI Payment */}
-                <label 
-                  onClick={() => setPaymentMethod('upi')}
-                  className={`flex items-start gap-3 p-4 rounded-2xl border cursor-pointer transition-all ${
-                    paymentMethod === 'upi' ? 'bg-[#78816B]/15 border-[#78816B] ring-2 ring-[#78816B]/40 shadow-sm' : 'bg-[#F4F1E9]/40 border-[#E8E5DD] hover:bg-[#F4F1E9]/80'
-                  }`}
-                >
-                  <input type="radio" checked={paymentMethod === 'upi'} readOnly className="accent-[#78816B] mt-1 shrink-0" />
+              {isFullyPaidByWallet ? (
+                <div className="p-4 bg-emerald-50 border border-emerald-300 rounded-2xl flex items-start gap-3">
+                  <Coins className="w-5 h-5 text-emerald-600 shrink-0 mt-0.5" />
                   <div>
-                    <div className="flex items-center gap-1.5">
-                      <Smartphone className="w-4 h-4 text-[#78816B]" />
-                      <p className="text-xs font-bold text-[#252923]">QR Payment (PhonePe / UPI)</p>
-                    </div>
-                    <p className="text-[11px] text-[#70736B] mt-0.5">Scan & Pay using PhonePe, GPay, Paytm</p>
-                    <span className="inline-block mt-1 text-[9px] font-bold text-purple-700 bg-purple-100 px-1.5 py-0.5 rounded">
-                      Instant Room Pass
-                    </span>
+                    <p className="text-xs font-extrabold text-emerald-900">SnapCoins — Instant Payment</p>
+                    <p className="text-[11px] text-emerald-700 mt-0.5">
+                      {walletDeduction} coins will be deducted from your wallet. No payment required at hotel.
+                    </p>
                   </div>
-                </label>
-
-                {/* 2. Pay at Hotel Reception */}
-                <label 
-                  onClick={() => setPaymentMethod('pay_at_hotel')}
-                  className={`flex items-start gap-3 p-4 rounded-2xl border cursor-pointer transition-all ${
-                    paymentMethod === 'pay_at_hotel' ? 'bg-emerald-50 border-emerald-600 ring-2 ring-emerald-600/40 shadow-sm' : 'bg-[#F4F1E9]/40 border-[#E8E5DD] hover:bg-[#F4F1E9]/80'
-                  }`}
-                >
-                  <input type="radio" checked={paymentMethod === 'pay_at_hotel'} readOnly className="accent-emerald-600 mt-1 shrink-0" />
-                  <div>
-                    <div className="flex items-center gap-1.5">
-                      <Building2 className="w-4 h-4 text-emerald-700" />
-                      <p className="text-xs font-bold text-emerald-900">Pay at Hotel</p>
+                </div>
+              ) : (
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
+                  {/* Online payment - disabled */}
+                  <div
+                    aria-disabled="true"
+                    className="flex items-start gap-3 p-4 rounded-2xl border border-slate-200 bg-slate-100/70 opacity-70"
+                  >
+                    <input type="radio" checked={false} disabled readOnly className="mt-1 shrink-0" />
+                    <div>
+                      <p className="text-xs font-bold text-slate-600">Online payment temporarily unavailable</p>
+                      <p className="text-[11px] text-slate-500 mt-0.5">UPI will return after server-side payment verification is configured.</p>
                     </div>
-                    <p className="text-[11px] text-[#70736B] mt-0.5">Pay via Cash / UPI at hotel reception</p>
-                    <span className="inline-block mt-1 text-[9px] font-bold text-emerald-800 bg-emerald-100 px-1.5 py-0.5 rounded">
-                      No Advance Required
-                    </span>
                   </div>
-                </label>
-              </div>
 
-              {/* Dynamic Locked UPI QR Card (Exact Amount Encoded) */}
-              {paymentMethod === 'upi' && (
-                <div className="mt-4 p-5 sm:p-6 bg-slate-950 text-white rounded-3xl border border-indigo-500/30 shadow-xl space-y-4 animate-in fade-in">
-                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-white/10 pb-3">
-                    <div className="flex items-center gap-2.5">
-                      <span className="w-9 h-9 rounded-xl bg-[#5f259f] text-white flex items-center justify-center font-bold text-base shadow-md">
-                        पे
+                  {/* Pay at Hotel */}
+                  <label
+                    onClick={() => setPaymentMethod('pay_at_hotel')}
+                    className={`flex items-start gap-3 p-4 rounded-2xl border cursor-pointer transition-all ${
+                      paymentMethod === 'pay_at_hotel' ? 'bg-emerald-50 border-emerald-600 ring-2 ring-emerald-600/40 shadow-sm' : 'bg-[#F4F1E9]/40 border-[#E8E5DD] hover:bg-[#F4F1E9]/80'
+                    }`}
+                  >
+                    <input type="radio" checked={paymentMethod === 'pay_at_hotel'} readOnly className="accent-emerald-600 mt-1 shrink-0" />
+                    <div>
+                      <div className="flex items-center gap-1.5">
+                        <Building2 className="w-4 h-4 text-emerald-700" />
+                        <p className="text-xs font-bold text-emerald-900">Pay at Hotel</p>
+                      </div>
+                      <p className="text-[11px] text-[#70736B] mt-0.5">Pay via Cash / UPI at hotel reception</p>
+                      <span className="inline-block mt-1 text-[9px] font-bold text-emerald-800 bg-emerald-100 px-1.5 py-0.5 rounded">
+                        No Advance Required
                       </span>
-                      <div>
-                        <h3 className="text-sm font-bold text-white tracking-wide">PhonePe Official Instant QR</h3>
-                        <p className="text-[11px] text-purple-200">
-                          Payee: <span className="font-bold text-white">ATHARV KUMAR</span> (8115620663@ibl)
-                        </p>
-                      </div>
                     </div>
-                    <div className="sm:text-right">
-                      <span className="text-[10px] text-slate-400 block uppercase font-bold tracking-wider">Total Payable</span>
-                      <span className="text-2xl font-black text-emerald-400 font-mono tracking-tight">{formatCurrency(totalAmount)}</span>
-                    </div>
-                  </div>
-
-                  <div className="flex flex-col sm:flex-row items-center gap-6 pt-1">
-                    {/* Real Dynamic QR with Locked Amount */}
-                    <div className="p-3 bg-white rounded-2xl shadow-2xl shrink-0 flex flex-col items-center border border-slate-200">
-                      <img 
-                        src={dynamicQrUrl || '/payment-qr.jpg'} 
-                        alt="Dynamic PhonePe Payment QR" 
-                        className="w-48 sm:w-52 h-48 sm:h-52 object-contain rounded-lg"
-                      />
-                      <div className="mt-2 flex items-center gap-1.5 text-[10px] font-bold text-slate-700 bg-slate-100 px-3 py-1 rounded-full">
-                        <span>Scan & Pay {formatCurrency(totalAmount)}</span>
-                      </div>
-                    </div>
-
-                    <div className="space-y-3 flex-1 text-left w-full">
-                      {/* Mobile One-Tap Pay Direct Button */}
-                      <a
-                        href={upiDeepLink}
-                        className="inline-flex items-center justify-center gap-2 w-full py-3 px-4 bg-gradient-to-r from-[#5f259f] to-[#7c3aed] hover:from-[#4d1d82] hover:to-[#6d28d9] text-white rounded-2xl text-xs font-bold transition-all shadow-md active:scale-95"
-                      >
-                        <Smartphone className="w-4 h-4" />
-                        <span>Tap to Pay on PhonePe / GPay App ({formatCurrency(totalAmount)})</span>
-                        <ArrowRight className="w-3.5 h-3.5" />
-                      </a>
-
-                      <div className="p-3 bg-white/5 border border-white/10 rounded-2xl space-y-2 text-xs text-slate-300">
-                        <p className="flex items-center gap-2 font-medium">
-                          <Check className="w-4 h-4 text-emerald-400 shrink-0" />
-                          <span><strong>Zero Extra Charges:</strong> Direct 0% fee instant payment via UPI.</span>
-                        </p>
-                        <p className="flex items-center gap-2 font-medium">
-                          <Check className="w-4 h-4 text-emerald-400 shrink-0" />
-                          <span><strong>All UPI Apps Supported:</strong> PhonePe, Google Pay, Paytm, CRED, BHIM.</span>
-                        </p>
-                        <p className="flex items-center gap-2 font-medium">
-                          <Check className="w-4 h-4 text-emerald-400 shrink-0" />
-                          <span><strong>Instant Confirmation:</strong> Room key & check-in PIN generated on completion.</span>
-                        </p>
-                      </div>
-
-                      {/* Verification Input & Step Enforcement */}
-                      <div className="p-3.5 bg-white/10 border border-white/20 rounded-2xl space-y-3">
-                        <label className="block text-xs font-bold text-white uppercase tracking-wider">
-                          Enter 12-Digit UPI / UTR Reference No. <span className="text-rose-400">*</span>
-                        </label>
-                        <p className="text-[11px] text-slate-300">
-                          Scan the QR above and pay {formatCurrency(totalAmount)}. After completing the payment, enter the 12-digit UTR / Ref No. from your PhonePe/GPay app.
-                        </p>
-                        <div className="flex gap-2">
-                          <input
-                            type="text"
-                            required
-                            maxLength={16}
-                            value={upiRefNumber}
-                            onChange={(e) => setUpiRefNumber(e.target.value.replace(/[^a-zA-Z0-9]/g, ''))}
-                            placeholder="e.g. 431289567123"
-                            className="flex-1 bg-white text-slate-900 border border-slate-300 rounded-xl px-3.5 py-2.5 text-xs font-mono font-bold tracking-wider placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-emerald-400"
-                          />
-                        </div>
-
-                        <label className="flex items-start gap-2.5 cursor-pointer pt-1">
-                          <input
-                            type="checkbox"
-                            checked={hasPaidUpi}
-                            onChange={(e) => setHasPaidUpi(e.target.checked)}
-                            className="w-4 h-4 rounded text-emerald-500 accent-emerald-500 mt-0.5 shrink-0"
-                          />
-                          <span className="text-xs text-slate-200">
-                            I confirm that I have sent exactly <strong>{formatCurrency(totalAmount)}</strong> to ATHARV KUMAR via UPI.
-                          </span>
-                        </label>
-                      </div>
-
-                      {/* Live Network Verification Stage Status */}
-                      {verifyingStage && (
-                        <div className="p-3.5 bg-emerald-950/90 border border-emerald-500 rounded-2xl flex items-center gap-3 animate-pulse">
-                          <Loader2 className="w-5 h-5 text-emerald-400 animate-spin shrink-0" />
-                          <div>
-                            <p className="text-xs font-bold text-white">{verifyingStage}</p>
-                            <p className="text-[10px] text-emerald-300">Live payment verification in progress</p>
-                          </div>
-                        </div>
-                      )}
-                    </div>
-                  </div>
+                  </label>
                 </div>
               )}
 
               <div className="pt-2 flex items-center gap-2 text-[11px] text-[#70736B] bg-[#F4F1E9]/60 p-3 rounded-xl border border-[#E8E5DD]">
                 <Lock className="w-4 h-4 text-emerald-600 shrink-0" />
                 <span>
-                  {paymentMethod === 'pay_at_hotel' 
-                    ? 'Your room slot is held immediately. Pay cash or UPI at the hotel reception during check-in.'
-                    : 'Scan the QR code above or tap the pay button to complete your booking.'}
+                  {isFullyPaidByWallet
+                    ? 'Fully paid via SnapCoins. Your booking is confirmed instantly with zero payment at hotel.'
+                    : 'This demo reservation is unpaid. Pay at the property only if the venue confirms that option.'}
                 </span>
               </div>
             </div>
@@ -595,7 +550,7 @@ export const Checkout: React.FC = () => {
                   </div>
                 )}
                 <div className="flex justify-between">
-                  <span>Taxes & GST (12%)</span>
+                  <span>Taxes &amp; GST (12%)</span>
                   <span className="text-[#252923] font-bold">{formatCurrency(taxes)}</span>
                 </div>
                 <div className="flex justify-between">
@@ -608,10 +563,16 @@ export const Checkout: React.FC = () => {
                     <span>+{formatCurrency(addonTotal)}</span>
                   </div>
                 )}
-                {discount > 0 && (
+                {couponDiscount > 0 && (
                   <div className="flex justify-between text-emerald-700 font-bold">
-                    <span>Discount</span>
-                    <span>-{formatCurrency(discount)}</span>
+                    <span>Coupon Discount</span>
+                    <span>-{formatCurrency(couponDiscount)}</span>
+                  </div>
+                )}
+                {walletDeduction > 0 && (
+                  <div className="flex justify-between text-amber-700 font-bold bg-amber-50/80 px-2 py-1 rounded-lg border border-amber-100">
+                    <span className="flex items-center gap-1"><Coins className="w-3 h-3" />SnapCoins Used</span>
+                    <span>-{formatCurrency(walletDeduction)}</span>
                   </div>
                 )}
               </div>
@@ -620,6 +581,9 @@ export const Checkout: React.FC = () => {
                 <div>
                   <span className="text-[11px] text-[#70736B] block">Total Payable</span>
                   <span className="text-2xl font-black text-[#252923] font-serif">{formatCurrency(totalAmount)}</span>
+                  {isFullyPaidByWallet && (
+                    <span className="text-[11px] text-emerald-700 font-bold block">via SnapCoins</span>
+                  )}
                 </div>
                 <span className="text-[10px] text-[#78816B] font-bold px-2 py-0.5 bg-[#78816B]/15 rounded-md border border-[#78816B]/30">
                   Guaranteed Rate
@@ -645,21 +609,17 @@ export const Checkout: React.FC = () => {
                 variant="primary"
                 size="lg"
                 className={`w-full text-white font-bold text-sm shadow-md transition-all ${
-                  policiesAccepted && (paymentMethod === 'pay_at_hotel' || (upiRefNumber.trim().length >= 6 && hasPaidUpi))
+                  policiesAccepted
                     ? 'bg-[#252923] hover:bg-black' 
                     : 'bg-slate-400 cursor-not-allowed opacity-90'
                 }`}
                 onClick={handlePayment}
                 isLoading={isProcessing}
-                disabled={
-                  (!policiesAccepted || (paymentMethod === 'upi' && (upiRefNumber.trim().length < 6 || !hasPaidUpi))) && !isProcessing
-                }
+                disabled={!policiesAccepted && !isProcessing}
               >
-                {paymentMethod === 'pay_at_hotel'
-                  ? `Confirm Booking (Pay ${formatCurrency(totalAmount)} at Hotel)`
-                  : upiRefNumber.trim().length < 6 || !hasPaidUpi
-                  ? `Scan QR & Enter UTR to Unlock Booking`
-                  : `✓ Verify & Confirm Booking (${formatCurrency(totalAmount)})`}
+                {isFullyPaidByWallet
+                  ? `Confirm Booking · Paid via ${walletDeduction} Coins`
+                  : `Reserve now · Pay ${formatCurrency(totalAmount)} at property`}
               </Button>
             </div>
           </div>

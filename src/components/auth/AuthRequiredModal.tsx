@@ -1,11 +1,8 @@
-import React, { useState } from 'react';
-import { 
-  Lock, Mail, User, ShieldCheck, ArrowRight, X, Sparkles, AlertCircle 
-} from 'lucide-react';
+import React, { useEffect } from 'react';
+import { Lock, X, Sparkles, User, ArrowRight } from 'lucide-react';
+import { SignInButton, useUser } from '@clerk/react';
 import { useAppStore } from '@/services/store';
-import { authService } from '@/services/authService';
-import { Button } from '@/components/ui/Button';
-import { Input } from '@/components/ui/Input';
+import { INITIAL_PROFILES } from '@/lib/supabase';
 
 export interface AuthRequiredModalProps {
   isOpen: boolean;
@@ -20,296 +17,91 @@ export const AuthRequiredModal: React.FC<AuthRequiredModalProps> = ({
   onClose,
   onSuccess,
   title = "Sign in to Complete Your Booking",
-  subtitle = "Please log in or create an account to lock this room slot and generate your SecurePass."
+  subtitle = "Tap 1-Click Demo Customer for instant booking, or continue with Google."
 }) => {
-  const { setCurrentUser, registeredUsers } = useAppStore();
-  const [tab, setTab] = useState<'login' | 'register'>('login');
-  
-  // Login form state
-  const [loginEmail, setLoginEmail] = useState('');
-  const [otpCode, setOtpCode] = useState('');
-  const [otpSent, setOtpSent] = useState(false);
-  const [otpMessage, setOtpMessage] = useState<string | null>(null);
-  const [isSendingOtp, setIsSendingOtp] = useState(false);
-  const [isVerifying, setIsVerifying] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const { currentUser, registeredUsers, setCurrentUser } = useAppStore();
+  const { isSignedIn, user } = useUser();
 
-  // Register form state
-  const [regName, setRegName] = useState('');
-  const [regEmail, setRegEmail] = useState('');
-  const [regPhone, setRegPhone] = useState('');
-  const [isRegistering, setIsRegistering] = useState(false);
+  useEffect(() => {
+    if (isOpen && isSignedIn && user && currentUser) {
+      onSuccess();
+    }
+  }, [isOpen, isSignedIn, user, currentUser, onSuccess]);
 
   if (!isOpen) return null;
 
-  const handleSendOtp = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setError(null);
-    setOtpMessage(null);
-    setIsSendingOtp(true);
-
-    const res = await authService.sendEmailOtp(loginEmail);
-    setIsSendingOtp(false);
-    if (res.success) {
-      setOtpSent(true);
-      setOtpMessage(res.message);
-      if (res.devOtp) {
-        setOtpCode(res.devOtp);
-      }
-    } else {
-      setError(res.error || 'Failed to send OTP.');
-    }
-  };
-
-  const handleVerifyOtp = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setError(null);
-    setIsVerifying(true);
-
-    const res = await authService.verifyEmailOtp(loginEmail, otpCode, 'customer');
-    setIsVerifying(false);
-    if (res.success && res.user) {
-      setCurrentUser(res.user);
-      onSuccess();
-    } else {
-      setError(res.error || 'Invalid verification code.');
-    }
-  };
-
-  const handleQuickRegister = (e: React.FormEvent) => {
-    e.preventDefault();
-    setError(null);
-
-    if (!regName.trim() || !regEmail.trim() || !regPhone.trim()) {
-      setError('Please fill in your name, email, and mobile number.');
-      return;
-    }
-
-    const existing = registeredUsers.find(u => u.email.toLowerCase() === regEmail.trim().toLowerCase());
-    if (existing) {
-      setError('An account with this email already exists. Please log in instead.');
-      setTab('login');
-      setLoginEmail(regEmail.trim());
-      return;
-    }
-
-    setIsRegistering(true);
-    setTimeout(() => {
-      const newProfile = {
-        id: 'usr-' + Math.random().toString(36).substring(2, 9),
-        email: regEmail.trim().toLowerCase(),
-        full_name: regName.trim(),
-        phone: regPhone.trim(),
-        role: 'customer' as const,
-        city: 'Lucknow',
-        wallet_balance: 100, // Welcome bonus coins
-        id_verified: false,
-        created_at: new Date().toISOString()
-      };
-
-      setCurrentUser(newProfile);
-      setIsRegistering(false);
-      onSuccess();
-    }, 600);
+  const handleInstantDemoLogin = () => {
+    const demoCustomer =
+      registeredUsers.find(u => u.id === 'usr-customer-001') ||
+      INITIAL_PROFILES.find(u => u.id === 'usr-customer-001')!;
+    setCurrentUser({ ...demoCustomer, role: 'customer', is_demo: true });
+    onSuccess();
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
-      {/* Backdrop */}
-      <div 
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 overflow-y-auto">
+      <div
         className="fixed inset-0 bg-slate-900/60 backdrop-blur-sm transition-opacity"
         onClick={onClose}
       />
 
-      {/* Modal Dialog */}
-      <div className="relative bg-white rounded-3xl shadow-2xl border border-slate-200 w-full max-w-md p-6 sm:p-8 z-10 animate-in fade-in zoom-in-95 duration-200">
-        
-        {/* Close Button */}
+      <div className="relative bg-white rounded-3xl shadow-2xl border border-slate-200 w-full max-w-md p-6 sm:p-7 z-10 my-8 animate-in fade-in zoom-in-95 duration-200">
         <button
           onClick={onClose}
           className="absolute top-5 right-5 p-2 rounded-full text-slate-400 hover:text-slate-900 hover:bg-slate-100 transition-colors"
+          aria-label="Close modal"
         >
           <X className="w-4 h-4" />
         </button>
 
-        {/* Header */}
-        <div className="text-center space-y-1.5 mb-6">
-          <div className="w-12 h-12 rounded-2xl bg-blue-50 text-blue-600 flex items-center justify-center mx-auto mb-2 shadow-xs border border-blue-100">
-            <Lock className="w-6 h-6" />
+        <div className="text-center space-y-1.5 mb-5">
+          <div className="w-11 h-11 rounded-2xl bg-blue-50 text-blue-600 flex items-center justify-center mx-auto mb-2 shadow-xs border border-blue-100">
+            <Lock className="w-5 h-5" />
           </div>
-          <h3 className="text-xl font-bold font-serif text-slate-900">
-            {title}
-          </h3>
-          <p className="text-xs text-slate-600 font-medium leading-relaxed">
-            {subtitle}
-          </p>
+          <h3 className="text-xl font-bold font-serif text-slate-900">{title}</h3>
+          <p className="text-xs text-slate-600 font-medium leading-relaxed">{subtitle}</p>
         </div>
 
-        {/* Tab Switcher: Login vs Create Account */}
-        <div className="grid grid-cols-2 gap-1.5 p-1 bg-slate-100 rounded-2xl mb-5">
+        <div className="space-y-3">
+          {/* 1-Tap Demo ID for instant booking flow */}
           <button
             type="button"
-            onClick={() => { setTab('login'); setError(null); }}
-            className={`py-2 text-xs font-bold rounded-xl transition-all ${
-              tab === 'login' 
-                ? 'bg-white text-slate-900 shadow-xs' 
-                : 'text-slate-600 hover:text-slate-900'
-            }`}
+            onClick={handleInstantDemoLogin}
+            className="w-full p-4 rounded-2xl bg-[#0F172A] hover:bg-slate-800 text-white flex items-center justify-between gap-3 transition-all shadow-md"
           >
-            Log In
+            <div className="flex items-center gap-3 text-left">
+              <div className="w-10 h-10 rounded-xl bg-white/10 flex items-center justify-center shrink-0">
+                <User className="w-4 h-4 text-blue-300" />
+              </div>
+              <div>
+                <p className="text-xs font-extrabold">1-Click Demo Customer</p>
+                <p className="text-[11px] text-slate-300">Aditya Verma · Instant Booking</p>
+              </div>
+            </div>
+            <ArrowRight className="w-4 h-4 shrink-0 text-blue-300" />
           </button>
-          <button
-            type="button"
-            onClick={() => { setTab('register'); setError(null); }}
-            className={`py-2 text-xs font-bold rounded-xl transition-all ${
-              tab === 'register' 
-                ? 'bg-white text-slate-900 shadow-xs' 
-                : 'text-slate-600 hover:text-slate-900'
-            }`}
-          >
-            Create Account
-          </button>
+
+          <div className="relative flex items-center py-1">
+            <div className="flex-grow border-t border-slate-200" />
+            <span className="shrink mx-3 text-[10px] font-bold uppercase tracking-wider text-slate-400">Or</span>
+            <div className="flex-grow border-t border-slate-200" />
+          </div>
+
+          <SignInButton mode="modal">
+            <button
+              type="button"
+              className="w-full py-3 px-4 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-slate-800 text-xs font-bold shadow-xs transition-all flex items-center justify-center gap-2"
+            >
+              <svg className="w-4 h-4" viewBox="0 0 24 24" aria-hidden="true">
+                <path fill="#4285F4" d="M23.745 12.27c0-.7-.06-1.4-.19-2.07H12v4.51h6.6c-.29 1.52-1.14 2.82-2.4 3.68v3.05h3.88c2.27-2.09 3.665-5.17 3.665-9.17Z" />
+                <path fill="#34A853" d="M12 24c3.24 0 5.95-1.08 7.93-2.91l-3.88-3.05c-1.08.72-2.45 1.16-4.05 1.16-3.12 0-5.77-2.11-6.72-4.96H1.29v3.14C3.26 21.3 7.31 24 12 24Z" />
+                <path fill="#FBBC05" d="M5.28 14.24c-.24-.72-.38-1.49-.38-2.24s.14-1.52.38-2.24V6.62H1.29C.47 8.24 0 10.06 0 12s.47 3.76 1.29 5.38l3.99-3.14Z" />
+                <path fill="#EA4335" d="M12 4.75c1.77 0 3.35.61 4.6 1.8l3.42-3.42C17.95 1.19 15.24 0 12 0 7.31 0 3.26 2.7 1.29 6.62l3.99 3.14c.95-2.85 3.6-4.96 6.72-4.96Z" />
+              </svg>
+              <span>Continue with Google / Email</span>
+            </button>
+          </SignInButton>
         </div>
-
-        {error && (
-          <div className="mb-4 p-3 bg-rose-50 border border-rose-200 rounded-xl text-rose-800 text-xs font-semibold flex items-center gap-2">
-            <AlertCircle className="w-4 h-4 shrink-0 text-rose-600" />
-            <span>{error}</span>
-          </div>
-        )}
-
-        {/* ── TAB 1: QUICK LOGIN (EMAIL OTP) ── */}
-        {tab === 'login' && (
-          <div>
-            {!otpSent ? (
-              <form onSubmit={handleSendOtp} className="space-y-4">
-                <div>
-                  <label className="block text-[11px] font-bold text-slate-700 uppercase tracking-wider mb-1">
-                    Registered Email
-                  </label>
-                  <Input
-                    type="email"
-                    required
-                    value={loginEmail}
-                    onChange={(e) => setLoginEmail(e.target.value)}
-                    placeholder="name@example.com"
-                    icon={<Mail className="w-4 h-4" />}
-                  />
-                  <p className="mt-1 text-[11px] text-slate-500">
-                    A 6-digit one-time code will be dispatched to your inbox.
-                  </p>
-                </div>
-
-                <Button 
-                  type="submit" 
-                  variant="primary" 
-                  className="w-full font-bold shadow-sm py-2.5" 
-                  isLoading={isSendingOtp}
-                >
-                  Send 6-Digit OTP
-                </Button>
-              </form>
-            ) : (
-              <form onSubmit={handleVerifyOtp} className="space-y-4">
-                {otpMessage && (
-                  <div className="p-2.5 bg-emerald-50 border border-emerald-200 rounded-xl text-emerald-800 text-xs font-medium">
-                    {otpMessage}
-                  </div>
-                )}
-                <div>
-                  <div className="flex items-center justify-between mb-1">
-                    <label className="text-[11px] font-bold text-slate-700 uppercase tracking-wider">
-                      Enter 6-Digit OTP
-                    </label>
-                    <button
-                      type="button"
-                      onClick={() => setOtpSent(false)}
-                      className="text-[11px] font-bold text-blue-600 hover:underline"
-                    >
-                      Change Email
-                    </button>
-                  </div>
-                  <Input
-                    type="text"
-                    required
-                    maxLength={6}
-                    value={otpCode}
-                    onChange={(e) => setOtpCode(e.target.value.replace(/\D/g, ''))}
-                    placeholder="123456"
-                    className="text-center font-mono text-lg tracking-widest font-bold"
-                    icon={<ShieldCheck className="w-4 h-4" />}
-                  />
-                </div>
-
-                <Button 
-                  type="submit" 
-                  variant="primary" 
-                  className="w-full font-bold shadow-sm py-2.5" 
-                  isLoading={isVerifying}
-                >
-                  Verify & Continue Booking
-                </Button>
-              </form>
-            )}
-          </div>
-        )}
-
-        {/* ── TAB 2: INSTANT REGISTRATION ── */}
-        {tab === 'register' && (
-          <form onSubmit={handleQuickRegister} className="space-y-3.5">
-            <div>
-              <label className="block text-[11px] font-bold text-slate-700 uppercase tracking-wider mb-1">
-                Full Name
-              </label>
-              <Input
-                type="text"
-                required
-                value={regName}
-                onChange={(e) => setRegName(e.target.value)}
-                placeholder="e.g. Rahul Sharma"
-                icon={<User className="w-4 h-4" />}
-              />
-            </div>
-
-            <div>
-              <label className="block text-[11px] font-bold text-slate-700 uppercase tracking-wider mb-1">
-                Email Address
-              </label>
-              <Input
-                type="email"
-                required
-                value={regEmail}
-                onChange={(e) => setRegEmail(e.target.value)}
-                placeholder="rahul@example.com"
-                icon={<Mail className="w-4 h-4" />}
-              />
-            </div>
-
-            <div>
-              <label className="block text-[11px] font-bold text-slate-700 uppercase tracking-wider mb-1">
-                Mobile Number
-              </label>
-              <Input
-                type="tel"
-                required
-                value={regPhone}
-                onChange={(e) => setRegPhone(e.target.value)}
-                placeholder="+91 98765 43210"
-              />
-            </div>
-
-            <div className="pt-1">
-              <Button 
-                type="submit" 
-                variant="primary" 
-                className="w-full font-bold shadow-sm py-2.5" 
-                isLoading={isRegistering}
-              >
-                Create Account & Lock Room
-              </Button>
-            </div>
-          </form>
-        )}
 
         <div className="mt-4 pt-3 border-t border-slate-100 text-center">
           <p className="text-[11px] text-slate-500 flex items-center justify-center gap-1">
@@ -317,7 +109,6 @@ export const AuthRequiredModal: React.FC<AuthRequiredModalProps> = ({
             <span>Fast instant booking · Zero cancellation fees prior to check-in</span>
           </p>
         </div>
-
       </div>
     </div>
   );

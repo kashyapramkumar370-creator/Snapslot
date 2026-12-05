@@ -23,8 +23,8 @@ export const SecretMasterLogin: React.FC = () => {
     setTimeout(() => {
       const input = masterKey.trim();
       if (VALID_MASTER_KEYS.includes(input)) {
-        // Authenticate with Super Admin Profile
-        const adminUser = registeredUsers.find(u => u.role === 'admin') || {
+        // Authenticate with Super Admin Profile (is_demo: true preserves session alongside Clerk)
+        const matched = registeredUsers.find(u => u.role === 'admin') || {
           id: 'usr-admin-001',
           email: 'admin@snapslot.in',
           full_name: 'SnapSlot Platform Owner',
@@ -33,11 +33,11 @@ export const SecretMasterLogin: React.FC = () => {
           city: 'Lucknow',
           wallet_balance: 5000,
           id_verified: true,
-          created_at: new Date().toISOString()
+          created_at: new Date().toISOString(),
         };
 
-        setCurrentUser(adminUser);
-        navigate('/admin');
+        setCurrentUser({ ...matched, role: 'admin', is_demo: true });
+        navigate('/admin/dashboard', { replace: true });
       } else {
         setError('Access Denied: Invalid Security Clearance Passcode.');
         setIsLoading(false);
@@ -108,9 +108,31 @@ export const SecretMasterLogin: React.FC = () => {
             </Button>
           </form>
 
-          <div className="pt-4 border-t border-slate-800/80 text-center">
-            <span className="text-[10px] text-slate-600 uppercase tracking-widest font-mono">
-              Invisible Gateway • IP Secured
+          <div className="pt-4 border-t border-slate-800/80 space-y-3 text-center">
+            <button
+              type="button"
+              onClick={() => {
+                const matched = registeredUsers.find(u => u.role === 'admin') || {
+                  id: 'usr-admin-001',
+                  email: 'admin@snapslot.in',
+                  full_name: 'SnapSlot Platform Owner',
+                  phone: '+91 99999 00001',
+                  role: 'admin' as const,
+                  city: 'Lucknow',
+                  wallet_balance: 5000,
+                  id_verified: true,
+                  created_at: new Date().toISOString(),
+                };
+                setCurrentUser({ ...matched, role: 'admin', is_demo: true });
+                navigate('/admin/dashboard', { replace: true });
+              }}
+              className="w-full py-2.5 px-4 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-xs font-bold text-slate-200 transition-colors flex items-center justify-center gap-2"
+            >
+              <CheckCircle2 className="w-4 h-4 text-emerald-400" />
+              <span>1-Tap Super Admin Demo Access</span>
+            </button>
+            <span className="text-[10px] text-slate-600 uppercase tracking-widest font-mono block">
+              Invisible Gateway • PIN: 8899
             </span>
           </div>
         </div>

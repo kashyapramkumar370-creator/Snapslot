@@ -64,6 +64,8 @@ export interface BookingConfirmationRequest {
   bookingCode: string;
   paymentId: string;
   paymentAmountPaise?: number;
+  /** Set only by a trusted server-side gateway verification path. */
+  paymentVerified?: boolean;
   guestName: string;
   guestPhone: string;
   checkinPin: string;
@@ -461,7 +463,7 @@ export class ConcurrencyReservationEngine {
     if (isHoldExpired) {
       hold.status = 'expired';
 
-      if (hasConflict) {
+      if (hasConflict && req.paymentVerified) {
         // CASE E: Hold expired and slot was taken by another customer!
         // DO NOT double-book. Trigger automatic refund/reconciliation.
         const result: BookingConfirmationResult = {
@@ -473,7 +475,15 @@ export class ConcurrencyReservationEngine {
         if (req.idempotencyKey) this.completeIdempotency(req.idempotencyKey, result);
         return result;
       }
-      // If no conflict, slot is still free: allow atomic recovery booking
+      if (hasConflict) {
+        return {
+          success: false,
+          state: 'failed',
+          error: 'Booking hold expired and the requested slot is no longer available.'
+        };
+      }
+      // A verified late payment can recover a still-free slot; an unpaid
+      // pay-at-property reservation does not trigger payment reconciliation.
     }
 
     if (hasConflict) {
@@ -491,32 +501,31 @@ export class ConcurrencyReservationEngine {
     const unit = this.roomUnits.find(u => u.id === hold.unitId);
     const venueId = unit?.venueId || 'vnu-lucknow-grand';
 
-    // ── PART 6: HOTEL SECUREPASS 256-BIT CRYPTOGRAPHIC OPAQUE TOKEN ──
-    // Unpredictable 256 bits of cryptographically secure random entropy
-    const rawOpaqueToken = randomBytes(32).toString('hex'); // 64 hex chars = 256 bits of entropy
-    const tokenHash = createHash('sha256').update(rawOpaqueToken).digest('hex');
-
-    // Customer QR displays ONLY the opaque verification link. NO PII IN PAYLOAD!
-    const qrDisplayUrl = `https://snapslot.com/express-pass/verify?token=${rawOpaqueToken}`;
-
-    // Store in SecurePass database
-    this.securePassStore.set(tokenHash, {
-      id: 'sp_' + randomBytes(8).toString('hex'),
-      bookingId,
-      bookingCode: req.bookingCode,
-      venueId,
-      roomUnitId: hold.unitId,
-      tokenHash,
-      validFrom: new Date(hold.interval.start.getTime() - 60 * 60 * 1000), // Check-in window opens 60m before slot
-      validUntil: hold.interval.end,
-      status: 'issued',
-      guestName: req.guestName,
-      roomTypeName: unit?.unitNumber || 'Deluxe Room',
-      paymentStatus: 'captured',
-      checkInTime: hold.interval.start,
-      checkOutTime: hold.interval.end,
-      durationHours: Math.round((hold.interval.end.getTime() - hold.interval.start.getTime()) / 3600000)
-    });
+    let rawOpaqueToken: string | undefined;
+    let qrDisplayUrl: string | undefined;
+    if (req.paymentVerified === true) {
+      // SecurePass issuance is gated on trusted server-side payment evidence.
+      rawOpaqueToken = randomBytes(32).toString('hex');
+      const tokenHash = createHash('sha256').update(rawOpaqueToken).digest('hex');
+      qrDisplayUrl = `https://snapslot.com/express-pass/verify?token=${rawOpaqueToken}`;
+      this.securePassStore.set(tokenHash, {
+        id: 'sp_' + randomBytes(8).toString('hex'),
+        bookingId,
+        bookingCode: req.bookingCode,
+        venueId,
+        roomUnitId: hold.unitId,
+        tokenHash,
+        validFrom: new Date(hold.interval.start.getTime() - 60 * 60 * 1000),
+        validUntil: hold.interval.end,
+        status: 'issued',
+        guestName: req.guestName,
+        roomTypeName: unit?.unitNumber || 'Deluxe Room',
+        paymentStatus: 'captured',
+        checkInTime: hold.interval.start,
+        checkOutTime: hold.interval.end,
+        durationHours: Math.round((hold.interval.end.getTime() - hold.interval.start.getTime()) / 3600000)
+      });
+    }
 
     // Record confirmed booking
     this.confirmedReservations.push({

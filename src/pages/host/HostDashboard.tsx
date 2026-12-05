@@ -3,7 +3,7 @@ import { Link } from 'react-router-dom';
 import { 
   Building2, CalendarCheck, CreditCard, 
   BedDouble, Users, Plus, CheckCircle2, Clock, 
-  AlertCircle, ArrowUpRight, DollarSign, QrCode, Phone
+  AlertCircle, ArrowUpRight, DollarSign, QrCode, Phone, Flag, BellRing, MessageSquareWarning
 } from 'lucide-react';
 import { useAppStore } from '@/services/store';
 import { formatCurrency } from '@/lib/utils';
@@ -12,15 +12,44 @@ import { Button } from '@/components/ui/Button';
 import { Badge } from '@/components/ui/Badge';
 
 export const HostDashboard: React.FC = () => {
-  const { hotels, rooms, bookings, currentUser, updateBookingStatus, markCashCollected } = useAppStore();
+  const {
+    hotels, rooms, bookings, currentUser,
+    guestIssueFlags, raiseGuestIssueFlag, updateGuestIssueFlagStatus,
+    updateBookingStatus, markCashCollected
+  } = useAppStore();
   const [filterTab, setFilterTab] = useState<'all' | 'pay_at_hotel' | 'prepaid' | 'checked_in'>('all');
   const [showSettleModal, setShowSettleModal] = useState(false);
   const [settledSuccess, setSettledSuccess] = useState(false);
+  const [flagFilter, setFlagFilter] = useState<'active' | 'resolved'>('active');
 
   const hostHotels = hotels.filter(h => h.host_id === currentUser?.id || currentUser?.role === 'admin');
   const hotelIds = hostHotels.map(h => h.id);
   const hostRooms = rooms.filter(r => hotelIds.includes(r.hotel_id));
   const hostBookings = bookings.filter(b => hotelIds.includes(b.hotel_id));
+
+  const hostFlags = guestIssueFlags.filter(f => hotelIds.includes(f.hotel_id) || currentUser?.role === 'admin');
+  const liveOpenFlags = hostFlags.filter(f => f.status === 'live_flag');
+  const activeFlags = hostFlags.filter(f => f.status !== 'resolved');
+  const resolvedFlags = hostFlags.filter(f => f.status === 'resolved');
+  const displayedFlags = flagFilter === 'active' ? activeFlags : resolvedFlags;
+
+  const issueTypeLabel: Record<string, string> = {
+    ac_cooling: 'AC / Cooling',
+    cleanliness: 'Room Cleanliness',
+    checkin_delay: 'Check-in Delay',
+    wifi_power: 'Wi-Fi / Power',
+    water_amenities: 'Water / Amenities',
+    other: 'Guest Request',
+  };
+
+  const formatTimeAgo = (iso: string) => {
+    const mins = Math.max(0, Math.floor((Date.now() - new Date(iso).getTime()) / 60000));
+    if (mins < 1) return 'Just now';
+    if (mins < 60) return `${mins}m ago`;
+    const hrs = Math.floor(mins / 60);
+    if (hrs < 24) return `${hrs}h ago`;
+    return `${Math.floor(hrs / 24)}d ago`;
+  };
 
   const activeBookings = hostBookings.filter(b => b.status === 'checked_in').length;
   const upcomingBookings = hostBookings.filter(b => b.status === 'confirmed').length;
@@ -94,6 +123,179 @@ export const HostDashboard: React.FC = () => {
                 Add New Property
               </Button>
             </Link>
+          </div>
+        </div>
+
+        {/* ── LIVE ON-TIME CUSTOMER PROBLEM FLAGS ── */}
+        <div className={`rounded-3xl border p-5 sm:p-6 shadow-sm transition-all ${
+          liveOpenFlags.length > 0
+            ? 'bg-rose-50/70 border-rose-300 ring-2 ring-rose-200/70'
+            : 'bg-white border-slate-200'
+        }`}>
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-4 border-b border-slate-200/80">
+            <div className="flex items-center gap-3">
+              <div className={`w-10 h-10 rounded-2xl flex items-center justify-center shrink-0 ${
+                liveOpenFlags.length > 0 ? 'bg-rose-600 text-white animate-pulse' : 'bg-slate-100 text-slate-600'
+              }`}>
+                <BellRing className="w-5 h-5" />
+              </div>
+              <div>
+                <div className="flex items-center gap-2 flex-wrap">
+                  <h2 className="text-base font-extrabold text-slate-900">
+                    Live Customer Problem Flags
+                  </h2>
+                  {liveOpenFlags.length > 0 ? (
+                    <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-black bg-rose-600 text-white">
+                      <span className="w-1.5 h-1.5 rounded-full bg-white animate-ping" />
+                      {liveOpenFlags.length} LIVE FLAG{liveOpenFlags.length > 1 ? 'S' : ''}
+                    </span>
+                  ) : (
+                    <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-emerald-100 text-emerald-800">
+                      <CheckCircle2 className="w-3 h-3" /> All Clear
+                    </span>
+                  )}
+                </div>
+                <p className="text-xs text-slate-600 font-medium">
+                  Instant real-time alerts whenever a guest writes or reports any issue at your property.
+                </p>
+              </div>
+            </div>
+
+            <div className="flex items-center gap-2 flex-wrap">
+              <div className="flex bg-white border border-slate-200 rounded-xl p-0.5 text-xs font-bold">
+                <button
+                  type="button"
+                  onClick={() => setFlagFilter('active')}
+                  className={`px-3 py-1 rounded-lg transition-colors ${
+                    flagFilter === 'active' ? 'bg-slate-900 text-white' : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  Active ({activeFlags.length})
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setFlagFilter('resolved')}
+                  className={`px-3 py-1 rounded-lg transition-colors ${
+                    flagFilter === 'resolved' ? 'bg-slate-900 text-white' : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  Resolved ({resolvedFlags.length})
+                </button>
+              </div>
+
+              {hostHotels.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    const targetHotel = hostHotels[0];
+                    raiseGuestIssueFlag({
+                      hotelId: targetHotel.id,
+                      hotelName: targetHotel.name,
+                      bookingCode: 'BK-LIVE-' + Math.floor(100 + Math.random() * 900),
+                      issueType: 'checkin_delay',
+                      message: 'Guest arrived at reception — requesting immediate express check-in assistance.',
+                      priority: 'urgent',
+                    });
+                  }}
+                  className="px-3 py-1.5 rounded-xl bg-white hover:bg-slate-50 border border-slate-200 text-xs font-bold text-slate-700 flex items-center gap-1.5 shadow-xs"
+                >
+                  <Flag className="w-3.5 h-3.5 text-rose-600" />
+                  <span>Simulate Live Flag</span>
+                </button>
+              )}
+            </div>
+          </div>
+
+          <div className="pt-4 space-y-3">
+            {displayedFlags.length === 0 ? (
+              <div className="text-center py-6 text-xs text-slate-500 font-medium">
+                {flagFilter === 'active'
+                  ? 'No active customer problem flags right now. Any new issue written by a guest will appear here immediately.'
+                  : 'No resolved issue flags yet.'}
+              </div>
+            ) : (
+              displayedFlags.map((flag) => (
+                <div
+                  key={flag.id}
+                  className={`rounded-2xl border p-4 bg-white flex flex-col md:flex-row md:items-center justify-between gap-4 shadow-xs ${
+                    flag.status === 'live_flag'
+                      ? 'border-rose-300'
+                      : flag.status === 'acknowledged'
+                        ? 'border-amber-300'
+                        : 'border-slate-200'
+                  }`}
+                >
+                  <div className="space-y-1.5 min-w-0">
+                    <div className="flex items-center gap-2 flex-wrap">
+                      {flag.status === 'live_flag' && (
+                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-black uppercase bg-rose-600 text-white">
+                          <Flag className="w-2.5 h-2.5" /> Live Flag
+                        </span>
+                      )}
+                      {flag.status === 'acknowledged' && (
+                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-black uppercase bg-amber-100 text-amber-800 border border-amber-200">
+                          <Clock className="w-2.5 h-2.5" /> Acknowledged
+                        </span>
+                      )}
+                      {flag.status === 'resolved' && (
+                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-black uppercase bg-emerald-100 text-emerald-800 border border-emerald-200">
+                          <CheckCircle2 className="w-2.5 h-2.5" /> Resolved
+                        </span>
+                      )}
+                      <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-slate-100 text-slate-700">
+                        {issueTypeLabel[flag.issue_type] || 'Guest Issue'}
+                      </span>
+                      {flag.booking_code && (
+                        <span className="font-mono text-[11px] font-bold text-blue-600">
+                          {flag.booking_code}
+                        </span>
+                      )}
+                      <span className="text-[11px] text-slate-400 font-medium">
+                        • {formatTimeAgo(flag.created_at)}
+                      </span>
+                    </div>
+
+                    <p className="text-sm font-bold text-slate-900 flex items-start gap-2">
+                      <MessageSquareWarning className="w-4 h-4 text-rose-500 shrink-0 mt-0.5" />
+                      <span>“{flag.message}”</span>
+                    </p>
+
+                    <div className="flex items-center gap-3 flex-wrap text-xs text-slate-600">
+                      <span className="font-semibold text-slate-800">{flag.customer_name}</span>
+                      {flag.customer_phone && (
+                        <a href={`tel:${flag.customer_phone}`} className="inline-flex items-center gap-1 text-blue-600 font-semibold hover:underline">
+                          <Phone className="w-3 h-3" /> {flag.customer_phone}
+                        </a>
+                      )}
+                      {flag.hotel_name && (
+                        <span className="text-slate-500">• {flag.hotel_name}</span>
+                      )}
+                    </div>
+                  </div>
+
+                  {flag.status !== 'resolved' && (
+                    <div className="flex items-center gap-2 shrink-0">
+                      {flag.status === 'live_flag' && (
+                        <button
+                          type="button"
+                          onClick={() => updateGuestIssueFlagStatus(flag.id, 'acknowledged')}
+                          className="px-3.5 py-2 rounded-xl bg-amber-500 hover:bg-amber-600 text-white text-xs font-bold transition-colors shadow-xs"
+                        >
+                          Acknowledge (On It)
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => updateGuestIssueFlagStatus(flag.id, 'resolved')}
+                        className="px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold transition-colors shadow-xs"
+                      >
+                        Mark Resolved
+                      </button>
+                    </div>
+                  )}
+                </div>
+              ))
+            )}
           </div>
         </div>
 

@@ -34,14 +34,14 @@ function allowedOrigin(origin: string | undefined): string | null {
     'https://realsnapslotlive.vercel.app',
     'https://realsnapslot.vercel.app',
     'https://snapslotcom.vercel.app',
+    'https://snapslotxyz.vercel.app',
+    'https://snapslotai.vercel.app',
     'http://localhost:5173',
     'http://127.0.0.1:5173',
   ];
   const allow = new Set([...configured, ...defaults]);
   if (!origin) return null;
   if (allow.has(origin)) return origin;
-  // Allow all Vercel deployment preview and production domains
-  if (origin.endsWith('.vercel.app')) return origin;
   return null;
 }
 

@@ -68,6 +68,7 @@ async function runConcurrencyTests() {
     holdId: holdToConfirm.holdId!,
     bookingCode: 'SS-TEST-9021',
     paymentId: 'pay_mock_razorpay_1',
+    paymentVerified: true,
     guestName: 'Rohit Sharma',
     guestPhone: '+91 98765 43210',
     checkinPin: '849201'

@@ -63,6 +63,7 @@ async function runComprehensiveQASuite() {
     holdId: holdValid.holdId!,
     bookingCode: 'SS-VAL-01',
     paymentId: 'pay_valid_1',
+    paymentVerified: true,
     guestName: 'Vikram Malhotra',
     guestPhone: '+91 98765 00001',
     checkinPin: '123456'
@@ -81,6 +82,7 @@ async function runComprehensiveQASuite() {
     holdId: holdExpired.holdId!,
     bookingCode: 'SS-EXP-02',
     paymentId: 'pay_expired_2',
+    paymentVerified: true,
     guestName: 'Priya Sharma',
     guestPhone: '+91 98765 00002',
     checkinPin: '654321'
@@ -194,6 +196,7 @@ async function runComprehensiveQASuite() {
     holdId: takeReleasedHold.holdId!,
     bookingCode: 'SS-TAKEN-01',
     paymentId: 'pay_taken_1',
+    paymentVerified: true,
     guestName: 'Second Customer',
     guestPhone: '+91 99999 12345',
     checkinPin: '112233'
@@ -206,6 +209,7 @@ async function runComprehensiveQASuite() {
     bookingCode: 'SS-LATE-RECONCILE',
     paymentId: 'pay_late_deducted',
     paymentAmountPaise: 99900,
+    paymentVerified: true,
     guestName: 'Late Payer',
     guestPhone: '+91 99999 00000',
     checkinPin: '990011'

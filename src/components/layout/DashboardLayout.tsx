@@ -14,9 +14,16 @@ export interface DashboardLayoutProps {
 
 export const DashboardLayout: React.FC<DashboardLayoutProps> = ({ children, role }) => {
   const location = useLocation();
-  const { currentUser } = useAppStore();
+  const { currentUser, hotels, guestIssueFlags } = useAppStore();
   const [isCollapsed, setIsCollapsed] = useState(false);
   const [isMobileOpen, setIsMobileOpen] = useState(false);
+
+  const hostHotelIds = hotels
+    .filter(h => h.host_id === currentUser?.id || currentUser?.role === 'admin')
+    .map(h => h.id);
+  const liveFlagCount = guestIssueFlags.filter(
+    f => f.status === 'live_flag' && (role === 'admin' || hostHotelIds.includes(f.hotel_id))
+  ).length;
 
   const hostLinks = [
     { label: 'Overview', to: '/host/dashboard', icon: LayoutDashboard },
@@ -114,7 +121,16 @@ export const DashboardLayout: React.FC<DashboardLayoutProps> = ({ children, role
                   title={isCollapsed ? link.label : undefined}
                 >
                   <Icon className="w-4 h-4 shrink-0" />
-                  {!isCollapsed && <span>{link.label}</span>}
+                  {!isCollapsed && (
+                    <span className="flex-1 flex items-center justify-between gap-2">
+                      <span>{link.label}</span>
+                      {(link.to === '/host/dashboard' || link.to === '/admin/dashboard') && liveFlagCount > 0 && (
+                        <span className="px-1.5 py-0.5 rounded-full text-[10px] font-black bg-rose-600 text-white animate-pulse">
+                          {liveFlagCount}
+                        </span>
+                      )}
+                    </span>
+                  )}
                 </Link>
               );
             })}

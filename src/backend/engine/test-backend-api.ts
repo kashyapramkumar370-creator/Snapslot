@@ -9,6 +9,7 @@
  */
 
 import { ApiRouter, ApiRequest, repo } from '../api/router';
+import { isValidEmailOtp } from '@/lib/emailOtp';
 import vercelApiHandler from '../../../api/[...path]';
 
 interface TestResult {
@@ -119,12 +120,45 @@ async function runApiTestSuite() {
     `Status: ${vercelHealthStatus}, health: ${vercelHealthBody?.data?.status}, CORS: ${vercelCorsOrigin}`
   );
 
+  const originalNodeEnv = process.env.NODE_ENV;
+  let blockedOriginStatus = 0;
+  let blockedOriginAllowHeader = '';
+  process.env.NODE_ENV = 'production';
+  try {
+    await vercelApiHandler(
+      { method: 'GET', url: '/api/health', headers: { origin: 'https://attacker-preview.vercel.app' }, query: {} },
+      {
+        setHeader(name: string, value: string) {
+          if (name === 'Access-Control-Allow-Origin') blockedOriginAllowHeader = value;
+        },
+        status(code: number) {
+          blockedOriginStatus = code;
+          return this;
+        },
+        json() { return this; },
+      }
+    );
+  } finally {
+    if (originalNodeEnv === undefined) delete process.env.NODE_ENV;
+    else process.env.NODE_ENV = originalNodeEnv;
+  }
+  record('Security', '1.8 Unlisted Vercel preview origin is denied in production',
+    blockedOriginStatus === 403 && !blockedOriginAllowHeader,
+    `Status: ${blockedOriginStatus}, allow-origin header: ${blockedOriginAllowHeader || 'absent'}`);
+
   // ═══════════════════════════════════════════════════════════════════
   // SECTION 2: AUTHENTICATION ENDPOINTS
   // ═══════════════════════════════════════════════════════════════════
   console.log('\n----------------------------------------------------------------------');
   console.log('🔑 SECTION 2: AUTHENTICATION ENDPOINTS');
   console.log('----------------------------------------------------------------------');
+
+  record('Auth', '2.0a Email OTP accepts configured six- and eight-digit codes',
+    isValidEmailOtp('123456') && isValidEmailOtp('12345678'),
+    'Six- and eight-digit numeric codes are accepted');
+  record('Auth', '2.0b Email OTP rejects truncated, overlong, and non-numeric codes',
+    !isValidEmailOtp('12345') && !isValidEmailOtp('12345678901') && !isValidEmailOtp('1234a678'),
+    'Short, overlong, and non-numeric codes are rejected');
 
   // Authentication creation and login belong to Supabase Auth, not the application API.
   const regRes = await router.handle(makeReq({
@@ -141,6 +175,15 @@ async function runApiTestSuite() {
     body: { email: 'test-api@snapslot.in', role: 'customer' }
   }));
   record('Auth', '2.2 API login is disabled in favor of Supabase Auth', loginRes.status === 410, `Status: ${loginRes.status}, Code: ${loginRes.body.error?.code}`);
+
+  const legacyOtpRes = await router.handle(makeReq({
+    method: 'POST',
+    pathname: '/api/v1/auth/send-otp',
+    body: { email: 'victim@example.com', code: '123456', name: 'Untrusted' }
+  }));
+  record('Auth', '2.2a Legacy caller-supplied OTP email endpoint is disabled',
+    legacyOtpRes.status === 410 && legacyOtpRes.body.error?.code === 'OTP_PROVIDER_REQUIRED',
+    `Status: ${legacyOtpRes.status}, Code: ${legacyOtpRes.body.error?.code}`);
 
   // GET /api/v1/auth/me — no token
   const meNoAuth = await router.handle(makeReq({ method: 'GET', pathname: '/api/v1/auth/me' }));
@@ -258,40 +301,67 @@ async function runApiTestSuite() {
   const testTime = `${timeParts.find(p => p.type === 'hour')?.value}:${timeParts.find(p => p.type === 'minute')?.value}`;
   repo.staffAssignments.push({ userId: staffProfile.id, venueId: testRoom.hotel_id, active: true });
 
+  const unauthenticatedHold = await router.handle(makeReq({
+    method: 'POST', pathname: '/api/v1/bookings/holds',
+    body: { roomId: testRoom.id, checkInDate: testDate, checkInTime: testTime, durationHours: 4, userId: customerOwner.id }
+  }));
+  record('Security', '4.0 Hold requires an authenticated account', unauthenticatedHold.status === 401, `Status: ${unauthenticatedHold.status}`);
+
   // 4.1 POST /api/v1/bookings/holds — missing fields
   const holdBadRes = await router.handle(makeReq({
     method: 'POST', pathname: '/api/v1/bookings/holds',
-    body: { roomId: '' }
+    body: { roomId: '' },
+    headers: { authorization: `Bearer ${ownerToken}` }
   }));
   record('Booking', '4.1 Hold with missing fields returns 400', holdBadRes.status === 400, `Code: ${holdBadRes.body.error?.code}`);
 
   // 4.2 POST /api/v1/bookings/holds — nonexistent room
   const holdNoRoom = await router.handle(makeReq({
     method: 'POST', pathname: '/api/v1/bookings/holds',
-    body: { roomId: 'rm-nonexistent', checkInDate: testDate, checkInTime: testTime, durationHours: 4 }
+    body: { roomId: 'rm-nonexistent', checkInDate: testDate, checkInTime: testTime, durationHours: 4 },
+    headers: { authorization: `Bearer ${ownerToken}` }
   }));
   record('Booking', '4.2 Hold on nonexistent room returns 404', holdNoRoom.status === 404, `Code: ${holdNoRoom.body.error?.code}`);
 
   // 4.3 POST /api/v1/bookings/holds — valid
   const holdRes = await router.handle(makeReq({
     method: 'POST', pathname: '/api/v1/bookings/holds',
-    body: { roomId: testRoom.id, checkInDate: testDate, checkInTime: testTime, durationHours: 4, userId: 'usr-test-api' }
+    body: { roomId: testRoom.id, checkInDate: testDate, checkInTime: testTime, durationHours: 4, userId: 'spoofed-other-user' },
+    headers: { authorization: `Bearer ${ownerToken}` }
   }));
   record('Booking', '4.3 Valid hold returns 201 with holdId', holdRes.status === 201 && !!holdRes.body.data?.holdId, 
     `holdId: ${holdRes.body.data?.holdId}, expires: ${holdRes.body.data?.expiresAt}`);
   const validHoldId = holdRes.body.data?.holdId;
+  const createdHold = repo.holds.find(hold => hold.id === validHoldId);
+  record('Security', '4.3a Hold owner comes from verified session, not request body', createdHold?.user_id === customerOwner.id, `Stored owner: ${createdHold?.user_id}`);
+
+  const foreignHoldConfirm = await router.handle(makeReq({
+    method: 'POST', pathname: '/api/v1/bookings',
+    body: { holdId: validHoldId, guestName: 'Other User', guestPhone: '+91 00000 00000', paymentMethod: 'pay_at_hotel' },
+    headers: { authorization: `Bearer ${testToken}` }
+  }));
+  record('Security', '4.3b Another account cannot confirm this hold', foreignHoldConfirm.status === 403, `Status: ${foreignHoldConfirm.status}`);
 
   // 4.4 POST /api/v1/bookings — missing required fields
   const bookBadRes = await router.handle(makeReq({
     method: 'POST', pathname: '/api/v1/bookings',
-    body: { holdId: '' }
+    body: { holdId: '' },
+    headers: { authorization: `Bearer ${ownerToken}` }
   }));
   record('Booking', '4.4 Booking with missing fields returns 400', bookBadRes.status === 400, `Code: ${bookBadRes.body.error?.code}`);
+
+  const unsupportedOnlinePayment = await router.handle(makeReq({
+    method: 'POST', pathname: '/api/v1/bookings',
+    body: { holdId: validHoldId, guestName: 'Arjun Verma', guestPhone: '+91 98765 33333', paymentMethod: 'upi', paymentId: 'fake-success' },
+    headers: { authorization: `Bearer ${ownerToken}` }
+  }));
+  record('Payments', '4.4a Unverified online payment cannot confirm a booking', unsupportedOnlinePayment.status === 400, `Status: ${unsupportedOnlinePayment.status}, Code: ${unsupportedOnlinePayment.body.error?.code}`);
 
   // 4.5 POST /api/v1/bookings — expired hold
   const bookExpiredHold = await router.handle(makeReq({
     method: 'POST', pathname: '/api/v1/bookings',
-    body: { holdId: 'hold-expired-fake-999', guestName: 'Ghost', guestPhone: '+91 00000 00000', paymentId: 'pay_x' }
+    body: { holdId: 'hold-expired-fake-999', guestName: 'Ghost', guestPhone: '+91 00000 00000', paymentMethod: 'pay_at_hotel' },
+    headers: { authorization: `Bearer ${ownerToken}` }
   }));
   record('Booking', '4.5 Expired/invalid hold returns 410', bookExpiredHold.status === 410, `Code: ${bookExpiredHold.body.error?.code}`);
 
@@ -308,9 +378,11 @@ async function runApiTestSuite() {
         guestEmail: 'arjun@test.com',
         adultsCount: 2,
         childrenCount: 0,
-        paymentId: 'pay_rzp_test_001',
+        paymentMethod: 'pay_at_hotel',
+        paymentId: 'forged_payment_success',
         couponCode: 'SNAPFIRST'
-      }
+      },
+      headers: { authorization: `Bearer ${ownerToken}` }
     }));
     confirmedBookingId = confirmRes.body.data?.booking?.id || '';
     confirmedBookingCode = confirmRes.body.data?.booking?.booking_code || '';
@@ -327,9 +399,10 @@ async function runApiTestSuite() {
     // Verify QR only for hotel bookings
     const expectQr = b?.booking_type === 'hotel';
     const hasQr = !!b?.qr_token;
-    record('Booking', '4.8 QR generated only for hotel type', 
-      (expectQr && hasQr) || (!expectQr && !hasQr),
+    record('Booking', '4.8 SecurePass QR is deferred by current booking flow',
+      !hasQr && !b?.qr_code_data && b?.checkin_pin === '',
       `Type: ${b?.booking_type}, QR: ${hasQr ? 'Present' : 'Absent'}`);
+    record('Payments', '4.8a Client payment identifiers never mark a booking paid', b?.payment_status === 'pending', `Payment status: ${b?.payment_status}`);
   }
 
   // 4.9 GET /api/v1/bookings/:id
@@ -357,19 +430,19 @@ async function runApiTestSuite() {
   record('Booking', '4.10 Non-existent booking returns 404', getNotFound.status === 404, `Code: ${getNotFound.body.error?.code}`);
 
   // ═══════════════════════════════════════════════════════════════════
-  // SECTION 5: SECUREPASS QR CHECK-IN
+  // SECTION 5: SECUREPASS DEFERRED
   // ═══════════════════════════════════════════════════════════════════
   console.log('\n----------------------------------------------------------------------');
   console.log('🔒 SECTION 5: SECUREPASS QR CHECK-IN');
   console.log('----------------------------------------------------------------------');
 
-  // 5.1 POST /api/v1/securepass/verify — missing input
+  // 5.1 QR redemption remains explicitly unavailable until its durable workflow exists.
   const qrBad = await router.handle(makeReq({
     method: 'POST', pathname: '/api/v1/securepass/verify',
     body: {},
     headers: { authorization: `Bearer ${staffToken}` }
   }));
-  record('SecurePass', '5.1 Missing codeOrPin returns 400', qrBad.status === 400, `Code: ${qrBad.body.error?.code}`);
+  record('SecurePass', '5.1 QR redemption is explicitly deferred', qrBad.status === 503 && qrBad.body.error?.code === 'SECUREPASS_DEFERRED', `Status: ${qrBad.status}, Code: ${qrBad.body.error?.code}`);
 
   // 5.2 POST /api/v1/securepass/verify — invalid token
   const qrInvalid = await router.handle(makeReq({
@@ -377,42 +450,18 @@ async function runApiTestSuite() {
     body: { codeOrPin: 'TOTALLY-FAKE-TOKEN-999', venueId: testRoom.hotel_id },
     headers: { authorization: `Bearer ${staffToken}` }
   }));
-  record('SecurePass', '5.2 Invalid token returns 404', qrInvalid.status === 404, `Code: ${qrInvalid.body.error?.code}`);
+  record('SecurePass', '5.2 Invalid QR cannot be accepted while feature is deferred', qrInvalid.status === 503, `Status: ${qrInvalid.status}`);
 
-  // 5.3 Valid check-in using booking code
-  if (confirmedBookingCode) {
-    const confirmedBooking = repo.bookings.find(b => b.booking_code === confirmedBookingCode)!;
-    const wrongVenue = await router.handle(makeReq({
-      method: 'POST', pathname: '/api/v1/securepass/verify',
-      body: { codeOrPin: confirmedBooking.qr_token, venueId: 'htl-unassigned-venue' },
-      headers: { authorization: `Bearer ${staffToken}` }
-    }));
-    record('SecurePass', '5.2a Assigned staff cannot scan for another venue', wrongVenue.status === 403, `Status: ${wrongVenue.status}`);
+  record('SecurePass', '5.3 No booking OTP is treated as a check-in token', !repo.bookings.find(b => b.id === confirmedBookingId)?.checkin_pin, 'No check-in PIN is issued by the deferred SecurePass flow.');
 
-    const qrValid = await router.handle(makeReq({
-      method: 'POST', pathname: '/api/v1/securepass/verify',
-      body: { codeOrPin: confirmedBooking.qr_token, venueId: testRoom.hotel_id, staffId: 'spoofed-staff-id' },
-      headers: { authorization: `Bearer ${staffToken}` }
-    }));
-    record('SecurePass', '5.3 Valid first check-in succeeds (200)', qrValid.status === 200, `Action: ${qrValid.body.data?.action}`);
-
-    // 5.4 Duplicate scan (replay attack)
-    const qrReplay = await router.handle(makeReq({
-      method: 'POST', pathname: '/api/v1/securepass/verify',
-      body: { codeOrPin: confirmedBooking.qr_token, venueId: testRoom.hotel_id },
-      headers: { authorization: `Bearer ${staffToken}` }
-    }));
-    record('SecurePass', '5.4 Duplicate scan rejected (409)', qrReplay.status === 409, `Code: ${qrReplay.body.error?.code}`);
-  }
-
-  // 5.5 POST /api/v1/securepass/check-out
+  // 5.4 Check-out is deferred with SecurePass.
   if (confirmedBookingId) {
     const checkoutRes = await router.handle(makeReq({
       method: 'POST', pathname: '/api/v1/securepass/check-out',
       body: { bookingId: confirmedBookingId },
       headers: { authorization: `Bearer ${staffToken}` }
     }));
-    record('SecurePass', '5.5 Check-out succeeds (200)', checkoutRes.status === 200, `Status: ${checkoutRes.body.data?.booking?.status}`);
+    record('SecurePass', '5.4 Check-out is explicitly deferred', checkoutRes.status === 503, `Status: ${checkoutRes.status}`);
   }
 
   // ═══════════════════════════════════════════════════════════════════
@@ -425,13 +474,15 @@ async function runApiTestSuite() {
   // Create a fresh booking for cancellation testing
   const cancelHold = await router.handle(makeReq({
     method: 'POST', pathname: '/api/v1/bookings/holds',
-    body: { roomId: testRoom.id, checkInDate: '2026-12-31', checkInTime: '10:00', durationHours: 2, userId: customerOwner.id }
+    body: { roomId: testRoom.id, checkInDate: '2026-12-31', checkInTime: '10:00', durationHours: 2 },
+    headers: { authorization: `Bearer ${ownerToken}` }
   }));
   let cancelBookingId = '';
   if (cancelHold.body.data?.holdId) {
     const cancelConfirm = await router.handle(makeReq({
       method: 'POST', pathname: '/api/v1/bookings',
-      body: { holdId: cancelHold.body.data.holdId, guestName: 'Cancel Tester', guestPhone: '+91 00000 00001', paymentId: 'pay_cancel_test' }
+      body: { holdId: cancelHold.body.data.holdId, guestName: 'Cancel Tester', guestPhone: '+91 00000 00001', paymentMethod: 'pay_at_hotel' },
+      headers: { authorization: `Bearer ${ownerToken}` }
     }));
     cancelBookingId = cancelConfirm.body.data?.booking?.id || '';
   }

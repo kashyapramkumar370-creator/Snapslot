@@ -10,10 +10,14 @@
     "build": "npm run build:api && tsc && vite build",
     "server": "npm run build:api && node --env-file=.env .server/server.cjs",
     "test": "mkdir -p .test-cache && npx esbuild src/backend/engine/test-comprehensive-qa.ts --bundle --platform=node --outfile=.test-cache/test-comprehensive-qa.cjs && node .test-cache/test-comprehensive-qa.cjs",
+    "test:username": "mkdir -p .test-cache && npx esbuild src/lib/username.test.ts --bundle --platform=node --outfile=.test-cache/test-username.cjs && node .test-cache/test-username.cjs",
+    "test:profile-avatar": "mkdir -p .test-cache && npx esbuild src/lib/profileAvatar.test.ts --bundle --platform=node --outfile=.test-cache/test-profile-avatar.cjs && node .test-cache/test-profile-avatar.cjs",
     "test:api": "mkdir -p .test-cache && npx esbuild src/backend/engine/test-backend-api.ts --bundle --platform=node --outfile=.test-cache/test-backend-api.cjs && node .test-cache/test-backend-api.cjs",
     "preview": "vite preview"
   },
   "dependencies": {
+    "@clerk/clerk-react": "^5.61.12",
+    "@clerk/react": "^6.19.5",
     "@supabase/supabase-js": "^2.48.1",
     "clsx": "^2.1.1",
     "lucide-react": "^0.475.0",

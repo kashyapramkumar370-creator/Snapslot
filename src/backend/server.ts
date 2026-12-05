@@ -24,10 +24,10 @@ export function startServer(port = PORT, host = HOST) {
   assertProductionConfiguration();
   const server = createServer(async (req: IncomingMessage, res: ServerResponse) => {
     const configuredOrigins = process.env.CORS_ALLOWED_ORIGINS?.split(',').map(value => value.trim()).filter(Boolean) || [];
-    const defaultOrigins = ['http://localhost:5173', 'http://127.0.0.1:5173', 'https://realsnapslotlive.vercel.app', 'https://realsnapslot.vercel.app', 'https://snapslotcom.vercel.app'];
+    const defaultOrigins = ['http://localhost:5173', 'http://127.0.0.1:5173', 'https://realsnapslotlive.vercel.app', 'https://realsnapslot.vercel.app', 'https://snapslotcom.vercel.app', 'https://snapslotxyz.vercel.app', 'https://snapslotai.vercel.app'];
     const allowedOrigins = [...configuredOrigins, ...defaultOrigins];
     const requestOrigin = req.headers.origin;
-    const isOriginAllowed = requestOrigin && (allowedOrigins.includes(requestOrigin) || requestOrigin.endsWith('.vercel.app'));
+    const isOriginAllowed = requestOrigin && allowedOrigins.includes(requestOrigin);
     if (isOriginAllowed) {
       res.setHeader('Access-Control-Allow-Origin', requestOrigin);
       res.setHeader('Vary', 'Origin');

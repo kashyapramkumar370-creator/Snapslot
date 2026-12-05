@@ -264,6 +264,7 @@ async function runStressTestSuite() {
     bookingCode: 'SS-CUST-B-99',
     paymentId: 'pay_cust_B_captured',
     paymentAmountPaise: 99900,
+    paymentVerified: true,
     guestName: 'Customer B',
     guestPhone: '+91 99999 11111',
     checkinPin: '112233'
@@ -276,6 +277,7 @@ async function runStressTestSuite() {
     bookingCode: 'SS-CUST-A-LATE',
     paymentId: 'pay_cust_A_late',
     paymentAmountPaise: 99900,
+    paymentVerified: true,
     guestName: 'Customer A',
     guestPhone: '+91 99999 22222',
     checkinPin: '445566'

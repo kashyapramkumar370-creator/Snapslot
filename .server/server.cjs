@@ -13684,7 +13684,7 @@ var ConcurrencyReservationEngine = class _ConcurrencyReservationEngine {
     );
     if (isHoldExpired) {
       hold.status = "expired";
-      if (hasConflict) {
+      if (hasConflict && req.paymentVerified) {
         const result2 = {
           success: false,
           state: "failed",
@@ -13693,6 +13693,13 @@ var ConcurrencyReservationEngine = class _ConcurrencyReservationEngine {
         };
         if (req.idempotencyKey) this.completeIdempotency(req.idempotencyKey, result2);
         return result2;
+      }
+      if (hasConflict) {
+        return {
+          success: false,
+          state: "failed",
+          error: "Booking hold expired and the requested slot is no longer available."
+        };
       }
     }
     if (hasConflict) {
@@ -13706,27 +13713,30 @@ var ConcurrencyReservationEngine = class _ConcurrencyReservationEngine {
     const bookingId = "bk_" + (0, import_crypto.randomBytes)(8).toString("hex");
     const unit = this.roomUnits.find((u) => u.id === hold.unitId);
     const venueId = unit?.venueId || "vnu-lucknow-grand";
-    const rawOpaqueToken = (0, import_crypto.randomBytes)(32).toString("hex");
-    const tokenHash = (0, import_crypto.createHash)("sha256").update(rawOpaqueToken).digest("hex");
-    const qrDisplayUrl = `https://snapslot.com/express-pass/verify?token=${rawOpaqueToken}`;
-    this.securePassStore.set(tokenHash, {
-      id: "sp_" + (0, import_crypto.randomBytes)(8).toString("hex"),
-      bookingId,
-      bookingCode: req.bookingCode,
-      venueId,
-      roomUnitId: hold.unitId,
-      tokenHash,
-      validFrom: new Date(hold.interval.start.getTime() - 60 * 60 * 1e3),
-      // Check-in window opens 60m before slot
-      validUntil: hold.interval.end,
-      status: "issued",
-      guestName: req.guestName,
-      roomTypeName: unit?.unitNumber || "Deluxe Room",
-      paymentStatus: "captured",
-      checkInTime: hold.interval.start,
-      checkOutTime: hold.interval.end,
-      durationHours: Math.round((hold.interval.end.getTime() - hold.interval.start.getTime()) / 36e5)
-    });
+    let rawOpaqueToken;
+    let qrDisplayUrl;
+    if (req.paymentVerified === true) {
+      rawOpaqueToken = (0, import_crypto.randomBytes)(32).toString("hex");
+      const tokenHash = (0, import_crypto.createHash)("sha256").update(rawOpaqueToken).digest("hex");
+      qrDisplayUrl = `https://snapslot.com/express-pass/verify?token=${rawOpaqueToken}`;
+      this.securePassStore.set(tokenHash, {
+        id: "sp_" + (0, import_crypto.randomBytes)(8).toString("hex"),
+        bookingId,
+        bookingCode: req.bookingCode,
+        venueId,
+        roomUnitId: hold.unitId,
+        tokenHash,
+        validFrom: new Date(hold.interval.start.getTime() - 60 * 60 * 1e3),
+        validUntil: hold.interval.end,
+        status: "issued",
+        guestName: req.guestName,
+        roomTypeName: unit?.unitNumber || "Deluxe Room",
+        paymentStatus: "captured",
+        checkInTime: hold.interval.start,
+        checkOutTime: hold.interval.end,
+        durationHours: Math.round((hold.interval.end.getTime() - hold.interval.start.getTime()) / 36e5)
+      });
+    }
     this.confirmedReservations.push({
       id: "res_" + (0, import_crypto.randomBytes)(8).toString("hex"),
       bookingId,
@@ -22088,7 +22098,7 @@ var supabaseUrl = metaEnv.VITE_SUPABASE_URL || "https://lvmobsuiggnbchohawpo.sup
 var supabaseAnonKey = metaEnv.VITE_SUPABASE_ANON_KEY || "sb_publishable_ia6UDnAhgabpsOKX2KSWog_Ueb7rdGt";
 var isBrowser = typeof window !== "undefined";
 var supabase = createClient(supabaseUrl, supabaseAnonKey, {
-  auth: { persistSession: isBrowser },
+  auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false },
   realtime: isBrowser ? void 0 : { transport: class DummySocket {
   } }
 });
@@ -22573,6 +22583,7 @@ var INITIAL_PROFILES = [
   {
     id: "usr-customer-001",
     email: "aditya.verma@gmail.com",
+    username: "adityaverma",
     full_name: "Aditya Verma",
     phone: "+91 98765 43210",
     role: "customer",
@@ -22584,11 +22595,13 @@ var INITIAL_PROFILES = [
     emergency_contact: "+91 94150 11223 (Father)",
     avatar_url: "https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=200&auto=format&fit=crop&q=80",
     wallet_balance: 0,
-    created_at: (/* @__PURE__ */ new Date()).toISOString()
+    created_at: (/* @__PURE__ */ new Date()).toISOString(),
+    is_demo: true
   },
   {
     id: "usr-host-001",
     email: "rajesh.heritage@gmail.com",
+    username: "rajeshheritage",
     full_name: "Rajesh Khanna (Heritage Hotels)",
     phone: "+91 98111 22334",
     role: "host",
@@ -22597,11 +22610,13 @@ var INITIAL_PROFILES = [
     id_verified: true,
     avatar_url: "https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?w=200&auto=format&fit=crop&q=80",
     wallet_balance: 0,
-    created_at: (/* @__PURE__ */ new Date()).toISOString()
+    created_at: (/* @__PURE__ */ new Date()).toISOString(),
+    is_demo: true
   },
   {
     id: "usr-admin-001",
     email: "admin@snapslot.in",
+    username: "snapslotadmin",
     full_name: "SnapSlot Super Admin",
     phone: "+91 99999 00001",
     role: "admin",
@@ -22610,7 +22625,8 @@ var INITIAL_PROFILES = [
     id_verified: true,
     avatar_url: "https://images.unsplash.com/photo-1472099645785-5658abf4ff4e?w=200&auto=format&fit=crop&q=80",
     wallet_balance: 5e3,
-    created_at: (/* @__PURE__ */ new Date()).toISOString()
+    created_at: (/* @__PURE__ */ new Date()).toISOString(),
+    is_demo: true
   }
 ];
 
@@ -23283,37 +23299,16 @@ var ApiRouter = class {
         };
       }
       if (method === "POST" && path === "/api/v1/auth/send-otp") {
-        const { email, code, name } = req.body || {};
-        if (!email || !code) {
-          return {
-            status: 400,
-            body: { success: false, error: { code: "INVALID_INPUT", message: "Email and code are required" } }
-          };
-        }
-        try {
-          const dispatch = await resendEmailClient.sendOtpEmail(email, code, name || "Guest");
-          return {
-            status: 200,
-            body: {
-              success: true,
-              data: {
-                dispatched: dispatch.success,
-                provider: dispatch.provider,
-                simulated: dispatch.simulated
-              },
-              message: `OTP dispatched to ${email}`
+        return {
+          status: 410,
+          body: {
+            success: false,
+            error: {
+              code: "OTP_PROVIDER_REQUIRED",
+              message: "OTP delivery is handled by Supabase Auth. This legacy email endpoint is disabled."
             }
-          };
-        } catch (err) {
-          return {
-            status: 200,
-            body: {
-              success: true,
-              data: { dispatched: false, error: err?.message },
-              message: `OTP logged for ${email}`
-            }
-          };
-        }
+          }
+        };
       }
       const productionRuntime = this.isProductionRuntime();
       if (method === "POST" && /^\/api\/v1\/auth\/(login|register)$/.test(path)) {
@@ -23348,6 +23343,100 @@ var ApiRouter = class {
           return { status: 401, body: { success: false, error: { code: "UNAUTHORIZED", message: "Authentication required." } } };
         }
         return { status: 200, body: { success: true, data: { user } } };
+      }
+      if (path === "/api/v1/cloud-state" && (method === "GET" || method === "POST")) {
+        const supabaseUrl2 = (process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL || "").replace(/\/$/, "");
+        const supabaseKey = process.env.SUPABASE_SECRET_KEY || process.env.SUPABASE_SERVICE_ROLE_KEY || "";
+        if (!supabaseUrl2 || !supabaseKey) {
+          return {
+            status: 200,
+            body: { success: true, data: { payload: null, saved: false, cloudReady: false, reason: "SUPABASE_NOT_CONFIGURED" } }
+          };
+        }
+        const isSecretKey = supabaseKey.startsWith("sb_secret_");
+        const sbHeaders = {
+          apikey: supabaseKey,
+          "Content-Type": "application/json",
+          Accept: "application/json"
+        };
+        if (!isSecretKey) sbHeaders.Authorization = `Bearer ${supabaseKey}`;
+        const stateKey = method === "GET" ? String(req.query?.key || "").trim() : String(req.body?.key || "").trim();
+        if (!stateKey || !/^[a-zA-Z0-9_:.-]{1,120}$/.test(stateKey)) {
+          return {
+            status: 400,
+            body: { success: false, error: { code: "INVALID_STATE_KEY", message: "Valid state key is required." } }
+          };
+        }
+        try {
+          if (method === "GET") {
+            const resp2 = await fetch(
+              `${supabaseUrl2}/rest/v1/snapslot_app_state?state_key=eq.${encodeURIComponent(stateKey)}&select=payload,updated_at&limit=1`,
+              { method: "GET", headers: sbHeaders, signal: AbortSignal.timeout(8e3) }
+            );
+            if (resp2.status === 404 || resp2.status === 403 || resp2.status === 401) {
+              return {
+                status: 200,
+                body: { success: true, data: { payload: null, cloudReady: false, setupRequired: true } }
+              };
+            }
+            if (!resp2.ok) {
+              return {
+                status: 200,
+                body: { success: true, data: { payload: null, cloudReady: false } }
+              };
+            }
+            const rows = await resp2.json();
+            return {
+              status: 200,
+              body: {
+                success: true,
+                data: {
+                  payload: rows[0]?.payload || null,
+                  updatedAt: rows[0]?.updated_at || null,
+                  cloudReady: true
+                }
+              }
+            };
+          }
+          const payload = req.body?.payload;
+          if (!payload || typeof payload !== "object") {
+            return {
+              status: 400,
+              body: { success: false, error: { code: "INVALID_PAYLOAD", message: "Object payload is required." } }
+            };
+          }
+          const resp = await fetch(
+            `${supabaseUrl2}/rest/v1/snapslot_app_state?on_conflict=state_key`,
+            {
+              method: "POST",
+              headers: {
+                ...sbHeaders,
+                Prefer: "resolution=merge-duplicates,return=minimal"
+              },
+              body: JSON.stringify({
+                state_key: stateKey,
+                payload,
+                updated_at: (/* @__PURE__ */ new Date()).toISOString()
+              }),
+              signal: AbortSignal.timeout(8e3)
+            }
+          );
+          if (resp.status === 404 || resp.status === 403 || resp.status === 401) {
+            return {
+              status: 200,
+              body: { success: true, data: { saved: false, cloudReady: false, setupRequired: true } }
+            };
+          }
+          return {
+            status: 200,
+            body: { success: true, data: { saved: resp.ok, cloudReady: resp.ok } }
+          };
+        } catch {
+          return {
+            status: 200,
+            body: { success: true, data: { payload: null, saved: false, cloudReady: false } }
+          };
+        }
       }
       if (method === "GET" && path === "/api/v1/cities") {
         return {
@@ -23476,20 +23565,30 @@ var ApiRouter = class {
         };
       }
       if (method === "POST" && path === "/api/v1/bookings/holds") {
-        const { roomId, checkInDate, checkInTime, durationHours = 4, userId = "usr-guest" } = req.body || {};
+        const user = await this.authenticate(req);
+        if (!user) {
+          return { status: 401, body: { success: false, error: { code: "UNAUTHORIZED", message: "Sign in with a verified account before reserving a slot." } } };
+        }
+        const { roomId, checkInDate, checkInTime, durationHours = 4 } = req.body || {};
         if (!roomId || !checkInDate || !checkInTime) {
           return { status: 400, body: { success: false, error: { code: "INVALID_INPUT", message: "roomId, checkInDate, and checkInTime are required." } } };
+        }
+        const hours = Number(durationHours);
+        if (![1, 2, 4, 6, 12, 24].includes(hours) || !/^\d{4}-\d{2}-\d{2}$/.test(String(checkInDate)) || !/^([01]\d|2[0-3]):[0-5]\d$/.test(String(checkInTime))) {
+          return { status: 400, body: { success: false, error: { code: "INVALID_SLOT", message: "Choose a valid date, time, and supported booking duration." } } };
         }
         const room = sharedRepo.rooms.find((r) => r.id === roomId);
         if (!room) {
           return { status: 404, body: { success: false, error: { code: "ROOM_NOT_FOUND", message: "Specified room not found." } } };
         }
-        const [startH, startM] = checkInTime.split(":").map(Number);
-        const startTime = /* @__PURE__ */ new Date(`${checkInDate}T${startH.toString().padStart(2, "0")}:${(startM || 0).toString().padStart(2, "0")}:00`);
-        const endTime = new Date(startTime.getTime() + durationHours * 60 * 60 * 1e3);
+        const startTime = /* @__PURE__ */ new Date(`${checkInDate}T${checkInTime}:00+05:30`);
+        if (!Number.isFinite(startTime.getTime()) || startTime.getTime() <= Date.now()) {
+          return { status: 400, body: { success: false, error: { code: "INVALID_SLOT", message: "The selected check-in time must be in the future." } } };
+        }
+        const endTime = new Date(startTime.getTime() + hours * 60 * 60 * 1e3);
         const holdResult = await this.engine.acquireHold({
           resourceId: roomId,
-          userId,
+          userId: user.id,
           startTime,
           endTime,
           holdDurationMinutes: 7
@@ -23509,10 +23608,10 @@ var ApiRouter = class {
         const holdRecord = {
           id: holdResult.holdId,
           room_id: roomId,
-          user_id: userId,
+          user_id: user.id,
           check_in_date: checkInDate,
           check_in_time: checkInTime,
-          duration_hours: durationHours,
+          duration_hours: hours,
           expires_at: holdResult.expiresAt?.toISOString() || new Date(Date.now() + 7 * 60 * 1e3).toISOString(),
           created_at: (/* @__PURE__ */ new Date()).toISOString()
         };
@@ -23531,9 +23630,13 @@ var ApiRouter = class {
         };
       }
       if (method === "POST" && path === "/api/v1/bookings") {
+        const user = await this.authenticate(req);
+        if (!user) {
+          return { status: 401, body: { success: false, error: { code: "UNAUTHORIZED", message: "Sign in with a verified account before confirming a reservation." } } };
+        }
         const {
           holdId,
-          paymentId,
+          paymentMethod,
           guestName,
           guestPhone,
           guestEmail,
@@ -23542,12 +23645,15 @@ var ApiRouter = class {
           specialRequest,
           couponCode
         } = req.body || {};
-        if (!holdId || !guestName || !guestPhone || !paymentId) {
-          return { status: 400, body: { success: false, error: { code: "INVALID_INPUT", message: "holdId, guestName, guestPhone, and paymentId are required." } } };
+        if (!holdId || !guestName || !guestPhone || paymentMethod !== "pay_at_hotel") {
+          return { status: 400, body: { success: false, error: { code: "INVALID_INPUT", message: "A valid hold, guest details, and supported pay-at-hotel method are required. Online payment is unavailable until gateway verification is configured." } } };
         }
         const hold = sharedRepo.holds.find((h) => h.id === holdId);
         if (!hold) {
           return { status: 410, body: { success: false, error: { code: "HOLD_EXPIRED", message: "Inventory hold has elapsed or is invalid. Please select your slot again." } } };
+        }
+        if (hold.user_id !== user.id) {
+          return { status: 403, body: { success: false, error: { code: "HOLD_ACCESS_DENIED", message: "This reservation hold belongs to another account." } } };
         }
         const room = sharedRepo.rooms.find((r) => r.id === hold.room_id);
         const hotel = sharedRepo.hotels.find((h) => h.id === room?.hotel_id);
@@ -23556,16 +23662,16 @@ var ApiRouter = class {
         }
         const priceBreakdown = this.pricing.calculatePrice(room, hold.duration_hours, couponCode);
         const bookingCode = "BK" + Math.floor(1e5 + Math.random() * 9e5);
-        const pin = Math.floor(1e5 + Math.random() * 9e5).toString();
+        const bookingReference = `pay_at_hotel_${(0, import_crypto3.randomBytes)(8).toString("hex")}`;
         const isHotel = !hotel.id.startsWith("std-") && !hotel.id.startsWith("gam-");
         const bookingType = isHotel ? "hotel" : hotel.id.startsWith("std-") ? "study" : "gaming";
         const confirmResult = await this.engine.confirmBooking({
           holdId: hold.id,
           bookingCode,
-          paymentId: paymentId || "pay_sim_" + Math.random().toString(36).substring(2, 9),
+          paymentId: bookingReference,
           guestName,
           guestPhone,
-          checkinPin: pin
+          checkinPin: ""
         });
         if (!confirmResult.success) {
           return {
@@ -23579,7 +23685,6 @@ var ApiRouter = class {
             }
           };
         }
-        const qrToken = isHotel ? confirmResult.qrToken || `SS-HTL-${bookingCode}-${(0, import_crypto3.randomBytes)(4).toString("hex").toUpperCase()}` : void 0;
         const newBooking = {
           id: confirmResult.bookingId || "bk-" + Math.random().toString(36).substring(2, 9),
           booking_code: bookingCode,
@@ -23597,16 +23702,16 @@ var ApiRouter = class {
           platform_fee: priceBreakdown.platformFee,
           discount: priceBreakdown.discount,
           total_amount: priceBreakdown.totalAmount,
-          qr_code_data: qrToken ? JSON.stringify({ token: qrToken, code: bookingCode, pin, type: "hotel", venueId: hotel.id }) : "",
-          qr_token: qrToken,
+          qr_code_data: "",
+          qr_token: void 0,
           qr_token_redeemed: false,
           booking_type: bookingType,
           guest_name: guestName,
           guest_phone: guestPhone,
           guest_id_verified: false,
-          checkin_pin: pin,
-          payment_id: paymentId,
-          payment_status: paymentId?.startsWith("pay_at_hotel") ? "pending" : "paid",
+          checkin_pin: "",
+          payment_id: bookingReference,
+          payment_status: "pending",
           created_at: (/* @__PURE__ */ new Date()).toISOString(),
           hotel,
           room
@@ -23620,7 +23725,7 @@ var ApiRouter = class {
             data: {
               booking: newBooking
             },
-            message: "Reservation confirmed successfully."
+            message: "Local demo reservation created. Payment remains pending; no online payment was processed."
           }
         };
       }
@@ -23686,104 +23791,8 @@ var ApiRouter = class {
           }
         };
       }
-      if (method === "POST" && path === "/api/v1/securepass/verify") {
-        const staff = await this.authenticate(req);
-        if (!staff || !["staff", "host", "admin"].includes(staff.role)) {
-          return { status: 401, body: { success: false, error: { code: "UNAUTHORIZED", message: "Staff or partner authentication required for SecurePass verification." } } };
-        }
-        const { codeOrPin, venueId } = req.body || {};
-        if (!codeOrPin || !venueId) {
-          return { status: 400, body: { success: false, error: { code: "INVALID_INPUT", message: "QR token or PIN and venueId are required." } } };
-        }
-        let cleanQuery = String(codeOrPin).trim();
-        if (cleanQuery.startsWith("{") && cleanQuery.endsWith("}")) {
-          try {
-            const parsed = JSON.parse(cleanQuery);
-            cleanQuery = parsed.token || cleanQuery;
-          } catch {
-          }
-        }
-        const booking = sharedRepo.bookings.find(
-          (b) => b.qr_token && b.qr_token.toUpperCase() === cleanQuery.toUpperCase() || b.checkin_pin === cleanQuery
-        );
-        if (!booking) {
-          return { status: 404, body: { success: false, error: { code: "INVALID_TOKEN", message: "Invalid SecurePass QR or PIN. No matching reservation found." } } };
-        }
-        if (booking.booking_type && booking.booking_type !== "hotel") {
-          return {
-            status: 400,
-            body: {
-              success: false,
-              error: {
-                code: "INVALID_PASS_TYPE",
-                message: "Verification Notice: SecurePass QR scanning is designated only for Hotel bookings. Study and Gaming spaces use standard Reference Vouchers."
-              }
-            }
-          };
-        }
-        if (booking.hotel_id !== venueId || !await this.canAccessVenue(staff, booking.hotel_id, staff.role === "staff")) {
-          return { status: 403, body: { success: false, error: { code: "FORBIDDEN", message: "Staff access is not assigned to this venue." } } };
-        }
-        if (booking.qr_token_redeemed || booking.status === "checked_in") {
-          return { status: 409, body: { success: false, error: { code: "ALREADY_REDEEMED", message: "Single-Use QR Dismissed: Token already redeemed for this stay." } } };
-        }
-        if (booking.status === "cancelled") {
-          return { status: 400, body: { success: false, error: { code: "RESERVATION_CANCELLED", message: "Reservation was cancelled." } } };
-        }
-        if (booking.status === "checked_out") {
-          return { status: 400, body: { success: false, error: { code: "STAY_COMPLETED", message: "Expired Reservation: Guest stay has already ended." } } };
-        }
-        if (booking.status !== "confirmed" || booking.payment_status !== "paid" || !this.isCheckInTimeEligible(booking)) {
-          return { status: 409, body: { success: false, error: { code: "CHECKIN_NOT_ELIGIBLE", message: "This paid reservation is outside its permitted check-in window." } } };
-        }
-        booking.status = "checked_in";
-        booking.qr_token_redeemed = true;
-        booking.check_in_timestamp = (/* @__PURE__ */ new Date()).toISOString();
-        return {
-          status: 200,
-          body: {
-            success: true,
-            data: {
-              booking,
-              action: "check_in",
-              verifiedAt: booking.check_in_timestamp
-            },
-            message: `Verified! Identity confirmed for ${booking.guest_name}. Single-use QR token dismissed.`
-          }
-        };
-      }
-      if (method === "POST" && path === "/api/v1/securepass/check-out") {
-        const staff = await this.authenticate(req);
-        if (!staff || !["staff", "host", "admin"].includes(staff.role)) {
-          return { status: 401, body: { success: false, error: { code: "UNAUTHORIZED", message: "Staff or partner authentication required for check-out." } } };
-        }
-        const { bookingId } = req.body || {};
-        const booking = sharedRepo.bookings.find((b) => b.id === bookingId || b.booking_code === bookingId);
-        if (!booking) {
-          return { status: 404, body: { success: false, error: { code: "BOOKING_NOT_FOUND", message: "Reservation not found." } } };
-        }
-        if (!await this.canAccessVenue(staff, booking.hotel_id, staff.role === "staff")) {
-          return { status: 403, body: { success: false, error: { code: "FORBIDDEN", message: "Staff access is not assigned to this venue." } } };
-        }
-        if (booking.status === "checked_out") {
-          return { status: 400, body: { success: false, error: { code: "ALREADY_CHECKED_OUT", message: "Guest has already completed check-out." } } };
-        }
-        if (booking.status === "cancelled") {
-          return { status: 400, body: { success: false, error: { code: "BOOKING_CANCELLED", message: "Cannot checkout a cancelled reservation." } } };
-        }
-        if (booking.status !== "checked_in") {
-          return { status: 409, body: { success: false, error: { code: "CHECKIN_REQUIRED", message: "A guest must have a valid check-in before checkout." } } };
-        }
-        booking.status = "checked_out";
-        booking.check_out_timestamp = (/* @__PURE__ */ new Date()).toISOString();
-        return {
-          status: 200,
-          body: {
-            success: true,
-            data: { booking },
-            message: "Checkout complete. Room unit released for turnover cleaning."
-          }
-        };
+      if (method === "POST" && /^\/api\/v1\/securepass\/(verify|check-out)$/.test(path)) {
+        return { status: 503, body: { success: false, error: { code: "SECUREPASS_DEFERRED", message: "SecurePass check-in and check-out are deferred until their database-backed authorization and audit workflow is implemented." } } };
       }
       if (method === "POST" && path === "/api/v1/payments/create-order") {
         return {
@@ -24009,10 +24018,10 @@ function startServer(port = PORT, host = HOST) {
   assertProductionConfiguration();
   const server = (0, import_http.createServer)(async (req, res) => {
     const configuredOrigins = process.env.CORS_ALLOWED_ORIGINS?.split(",").map((value) => value.trim()).filter(Boolean) || [];
-    const defaultOrigins = ["http://localhost:5173", "http://127.0.0.1:5173", "https://realsnapslotlive.vercel.app", "https://realsnapslot.vercel.app", "https://snapslotcom.vercel.app"];
+    const defaultOrigins = ["http://localhost:5173", "http://127.0.0.1:5173", "https://realsnapslotlive.vercel.app", "https://realsnapslot.vercel.app", "https://snapslotcom.vercel.app", "https://snapslotxyz.vercel.app", "https://snapslotai.vercel.app"];
     const allowedOrigins = [...configuredOrigins, ...defaultOrigins];
     const requestOrigin = req.headers.origin;
-    const isOriginAllowed = requestOrigin && (allowedOrigins.includes(requestOrigin) || requestOrigin.endsWith(".vercel.app"));
+    const isOriginAllowed = requestOrigin && allowedOrigins.includes(requestOrigin);
     if (isOriginAllowed) {
       res.setHeader("Access-Control-Allow-Origin", requestOrigin);
       res.setHeader("Vary", "Origin");

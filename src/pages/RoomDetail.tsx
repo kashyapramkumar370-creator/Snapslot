@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { useParams, Link, useNavigate } from 'react-router-dom';
 import { MapPin, Users, Check, Clock, ChevronRight, AlertCircle, ArrowLeft } from 'lucide-react';
 import { useAppStore } from '@/services/store';
@@ -10,7 +10,7 @@ import { AuthRequiredModal } from '@/components/auth/AuthRequiredModal';
 export const RoomDetail: React.FC = () => {
   const { id, roomId } = useParams<{ id: string; roomId: string }>();
   const navigate = useNavigate();
-  const { hotels, rooms, currentUser, searchFilters, createBookingHold } = useAppStore();
+  const { hotels, rooms, currentUser, searchFilters, setSearchFilters, createBookingHold } = useAppStore();
 
   const hotel = hotels.find(h => h.id === id);
   const room = rooms.find(r => r.id === roomId);
@@ -20,6 +20,10 @@ export const RoomDetail: React.FC = () => {
   const [time, setTime] = useState(searchFilters.time || '12:00');
   const [error, setError] = useState<string | null>(null);
   const [isAuthModalOpen, setIsAuthModalOpen] = useState(false);
+
+  useEffect(() => {
+    setSearchFilters({ date, time, duration });
+  }, [date, time, duration, setSearchFilters]);
 
   if (!hotel || !room) {
     return (

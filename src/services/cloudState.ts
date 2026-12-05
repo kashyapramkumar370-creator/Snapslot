@@ -1,49 +1,50 @@
-import { supabase, isLiveSupabase } from '@/lib/supabase';
-
 export type CloudAppState = Record<string, unknown>;
 const saveQueues = new Map<string, Promise<void>>();
 
-export async function loadCloudState(userId: string): Promise<CloudAppState | null> {
-  if (!isLiveSupabase) return null;
-  const { data, error } = await supabase
-    .from('user_app_state')
-    .select('payload')
-    .eq('user_id', userId)
-    .maybeSingle();
-  if (error) {
-    console.warn('Could not load cloud app state:', error.message);
-    return null;
-  }
-  return data?.payload && typeof data.payload === 'object' ? data.payload as CloudAppState : null;
+const API_BASE = typeof window !== 'undefined'
+  ? (import.meta.env.VITE_API_BASE_URL || '/api/v1').replace(/\/$/, '')
+  : '';
+
+/** Wait for this account's queued state writes before closing its Auth session. */
+export async function flushCloudState(userId: string): Promise<void> {
+  await (saveQueues.get(userId) ?? Promise.resolve()).catch(() => undefined);
 }
 
-export function saveCloudState(userId: string, payload: CloudAppState): Promise<void> {
-  if (!isLiveSupabase) return Promise.resolve();
-  const previous = saveQueues.get(userId) ?? Promise.resolve();
+export async function loadCloudState(stateKey: string): Promise<CloudAppState | null> {
+  if (typeof window === 'undefined' || !stateKey) return null;
+  try {
+    const resp = await fetch(`${API_BASE}/cloud-state?key=${encodeURIComponent(stateKey)}`, {
+      method: 'GET',
+      headers: { Accept: 'application/json' },
+    });
+    if (!resp.ok) return null;
+    const json = await resp.json() as { success?: boolean; data?: { payload?: unknown } };
+    const payload = json?.data?.payload;
+    return payload && typeof payload === 'object' ? payload as CloudAppState : null;
+  } catch {
+    return null;
+  }
+}
+
+export function saveCloudState(stateKey: string, payload: CloudAppState): Promise<void> {
+  if (typeof window === 'undefined' || !stateKey) return Promise.resolve();
+  const previous = saveQueues.get(stateKey) ?? Promise.resolve();
   const current = previous.catch(() => undefined).then(async () => {
-    const { data: { session } } = await supabase.auth.getSession();
-    // Prevent local/demo identities from being written under another signed-in account.
-    if (!session || session.user.id !== userId) return;
-    const { error } = await supabase.from('user_app_state').upsert({
-      user_id: userId,
-      payload,
-      updated_at: new Date().toISOString()
-    }, { onConflict: 'user_id' });
-    if (error) console.warn('Could not save cloud app state:', error.message);
+    try {
+      await fetch(`${API_BASE}/cloud-state`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+        body: JSON.stringify({ key: stateKey, payload }),
+      });
+    } catch {
+      // Keep localStorage as resilient fallback when offline
+    }
   });
-  saveQueues.set(userId, current);
+  saveQueues.set(stateKey, current);
   return current;
 }
 
-export function watchCloudState(userId: string, onChange: (payload: CloudAppState) => void): () => void {
-  if (!isLiveSupabase) return () => undefined;
-  const channel = supabase.channel(`user-app-state:${userId}`)
-    .on('postgres_changes', {
-      event: '*', schema: 'public', table: 'user_app_state', filter: `user_id=eq.${userId}`
-    }, (change) => {
-      const payload = (change.new as { payload?: unknown } | null)?.payload;
-      if (payload && typeof payload === 'object') onChange(payload as CloudAppState);
-    })
-    .subscribe();
-  return () => { void supabase.removeChannel(channel); };
+export function watchCloudState(_userId: string, _onChange: (payload: CloudAppState) => void): () => void {
+  // Periodic/on-focus cloud refresh can be wired here if needed; no-op cleanup
+  return () => undefined;
 }

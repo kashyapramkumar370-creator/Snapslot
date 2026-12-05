@@ -1,9 +1,10 @@
 import React, { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { 
-  KeyRound, ArrowRight, MapPin, Phone, Navigation 
+  KeyRound, ArrowRight, MapPin, Phone, Navigation, Flag, CheckCircle2, AlertCircle
 } from 'lucide-react';
 import { useAppStore } from '@/services/store';
+import { GuestIssueFlag } from '@/types';
 import { formatCurrency, calculateCancellationRefund } from '@/lib/utils';
 import { Button } from '@/components/ui/Button';
 import { Badge } from '@/components/ui/Badge';
@@ -11,12 +12,22 @@ import { Modal } from '@/components/ui/Modal';
 import { EmptyState } from '@/components/ui/EmptyState';
 
 export const MyBookings: React.FC = () => {
-  const { bookings, currentUser, cancelBooking } = useAppStore();
+  const { bookings, hotels, currentUser, cancelBooking, guestIssueFlags, raiseGuestIssueFlag } = useAppStore();
   const [activeTab, setActiveTab] = useState<'all' | 'confirmed' | 'checked_in' | 'completed' | 'cancelled'>('all');
 
   const [cancellingBookingId, setCancellingBookingId] = useState<string | null>(null);
   const [cancelReason, setCancelReason] = useState('Change of schedule / travel delay');
   const [refundPreview, setRefundPreview] = useState<any>(null);
+
+  const [flaggingBooking, setFlaggingBooking] = useState<{
+    hotelId: string;
+    hotelName: string;
+    bookingId?: string;
+    bookingCode?: string;
+  } | null>(null);
+  const [issueType, setIssueType] = useState<GuestIssueFlag['issue_type']>('ac_cooling');
+  const [issueMessage, setIssueMessage] = useState('');
+  const [flagSuccessToast, setFlagSuccessToast] = useState<string | null>(null);
 
   const userBookings = bookings.filter(b => 
     currentUser && b.user_id === currentUser.id
@@ -74,22 +85,61 @@ export const MyBookings: React.FC = () => {
     setCancellingBookingId(null);
   };
 
+  const handleSubmitFlag = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!flaggingBooking || !issueMessage.trim()) return;
+    raiseGuestIssueFlag({
+      hotelId: flaggingBooking.hotelId,
+      hotelName: flaggingBooking.hotelName,
+      bookingId: flaggingBooking.bookingId,
+      bookingCode: flaggingBooking.bookingCode,
+      issueType,
+      message: issueMessage,
+    });
+    setFlagSuccessToast(`Live flag sent to ${flaggingBooking.hotelName}! Hotel Partner sees it immediately.`);
+    setIssueMessage('');
+    setFlaggingBooking(null);
+    window.setTimeout(() => setFlagSuccessToast(null), 5000);
+  };
+
   return (
     <div className="min-h-screen bg-white text-slate-900 py-10 px-4 sm:px-6">
       <div className="max-w-5xl mx-auto space-y-8">
+        {flagSuccessToast && (
+          <div className="p-4 rounded-2xl bg-emerald-50 border border-emerald-200 text-emerald-900 text-xs font-bold flex items-center gap-2.5 shadow-sm">
+            <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+            <span>{flagSuccessToast}</span>
+          </div>
+        )}
+
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
           <div>
             <h1 className="text-3xl font-black font-serif text-[#252923]">My Reservations & SecurePasses</h1>
             <p className="text-xs text-[#70736B] mt-1 font-medium">
-              Access your digital check-in QR passes, PINs, or request tiered cancellations.
+              Access your digital check-in QR passes, PINs, or flag any stay issue live to the Hotel Partner.
             </p>
           </div>
 
-          <Link to="/search">
-            <Button variant="primary" size="sm" className="bg-[#252923] text-white font-bold">
-              Book Another Space
-            </Button>
-          </Link>
+          <div className="flex items-center gap-2.5 flex-wrap">
+            {hotels.length > 0 && (
+              <button
+                type="button"
+                onClick={() => setFlaggingBooking({
+                  hotelId: hotels[0].id,
+                  hotelName: hotels[0].name,
+                })}
+                className="px-3.5 py-2 rounded-xl bg-rose-50 hover:bg-rose-100 border border-rose-200 text-rose-700 text-xs font-bold flex items-center gap-1.5 transition-colors"
+              >
+                <Flag className="w-3.5 h-3.5" />
+                <span>Report Stay Problem (Live Flag)</span>
+              </button>
+            )}
+            <Link to="/search">
+              <Button variant="primary" size="sm" className="bg-[#252923] text-white font-bold">
+                Book Another Space
+              </Button>
+            </Link>
+          </div>
         </div>
 
         {/* Status Filter Tabs */}
@@ -233,15 +283,51 @@ export const MyBookings: React.FC = () => {
                       )}
                     </div>
 
-                    {b.status === 'confirmed' && (
-                      <Button
-                        variant="danger"
-                        size="sm"
-                        onClick={() => openCancelModal(b.id)}
-                      >
-                        Cancel Stay
-                      </Button>
-                    )}
+                    <div className="flex items-center gap-2 flex-wrap">
+                      {(b.status === 'confirmed' || b.status === 'checked_in') && (
+                        <button
+                          type="button"
+                          onClick={() => setFlaggingBooking({
+                            hotelId: b.hotel_id,
+                            hotelName: b.hotel?.name || 'SnapSlot Hotel',
+                            bookingId: b.id,
+                            bookingCode: b.booking_code,
+                          })}
+                          className="px-3 py-1.5 rounded-xl bg-rose-50 hover:bg-rose-100 border border-rose-200 text-rose-700 text-xs font-bold flex items-center gap-1.5 transition-colors"
+                        >
+                          <Flag className="w-3.5 h-3.5" />
+                          <span>Report Problem (Live Flag)</span>
+                        </button>
+                      )}
+
+                      {b.status === 'confirmed' && (
+                        <Button
+                          variant="danger"
+                          size="sm"
+                          onClick={() => openCancelModal(b.id)}
+                        >
+                          Cancel Stay
+                        </Button>
+                      )}
+                    </div>
+
+                    {guestIssueFlags.filter(f => f.booking_id === b.id).map(flag => (
+                      <div key={flag.id} className="w-full mt-2 p-3 rounded-2xl bg-slate-50 border border-slate-200 flex items-center justify-between gap-2 text-xs">
+                        <div className="flex items-center gap-2 min-w-0">
+                          <AlertCircle className="w-3.5 h-3.5 text-rose-600 shrink-0" />
+                          <span className="font-semibold text-slate-700 truncate">Your Flag: “{flag.message}”</span>
+                        </div>
+                        <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold uppercase shrink-0 ${
+                          flag.status === 'resolved'
+                            ? 'bg-emerald-100 text-emerald-800'
+                            : flag.status === 'acknowledged'
+                              ? 'bg-amber-100 text-amber-800'
+                              : 'bg-rose-100 text-rose-700'
+                        }`}>
+                          {flag.status === 'live_flag' ? 'Live Flagged' : flag.status}
+                        </span>
+                      </div>
+                    ))}
 
                     {b.status === 'cancelled' && (
                       <div className="text-xs text-slate-600 font-medium">
@@ -257,6 +343,66 @@ export const MyBookings: React.FC = () => {
             })}
           </div>
         )}
+
+        {/* Live Issue Flag Modal */}
+        <Modal
+          isOpen={!!flaggingBooking}
+          onClose={() => setFlaggingBooking(null)}
+          title="Report Live Problem to Hotel Partner"
+          description="Whatever you write here will immediately flag the Hotel Partner's live dashboard."
+        >
+          {flaggingBooking && (
+            <form onSubmit={handleSubmitFlag} className="space-y-4">
+              <div className="p-3 bg-rose-50 border border-rose-200 rounded-2xl text-xs text-rose-900 font-semibold">
+                Property: <strong>{flaggingBooking.hotelName}</strong>
+                {flaggingBooking.bookingCode && (
+                  <span className="ml-2 font-mono text-rose-700">({flaggingBooking.bookingCode})</span>
+                )}
+              </div>
+
+              <div>
+                <label className="block text-xs font-bold uppercase text-slate-700 mb-1">
+                  Select Problem Type
+                </label>
+                <select
+                  value={issueType}
+                  onChange={(e) => setIssueType(e.target.value as GuestIssueFlag['issue_type'])}
+                  className="w-full bg-white border border-slate-200 rounded-xl px-3 py-2 text-xs text-slate-900 font-semibold"
+                >
+                  <option value="ac_cooling">AC / Cooling Issue (Urgent)</option>
+                  <option value="checkin_delay">Check-in / Reception Delay (Urgent)</option>
+                  <option value="cleanliness">Room / Washroom Cleanliness</option>
+                  <option value="wifi_power">Wi-Fi / Power Backup</option>
+                  <option value="water_amenities">Water / Towels / Amenities</option>
+                  <option value="other">Other Problem</option>
+                </select>
+              </div>
+
+              <div>
+                <label className="block text-xs font-bold uppercase text-slate-700 mb-1">
+                  Describe Your Problem
+                </label>
+                <textarea
+                  required
+                  rows={3}
+                  value={issueMessage}
+                  onChange={(e) => setIssueMessage(e.target.value)}
+                  placeholder="Write what happened (e.g. Room 204 AC is not cooling, need quick help)..."
+                  className="w-full bg-white border border-slate-200 rounded-xl px-3 py-2 text-xs text-slate-900 focus:outline-none focus:border-rose-400 focus:ring-2 focus:ring-rose-200"
+                />
+              </div>
+
+              <div className="flex justify-end gap-3 pt-3 border-t border-slate-100">
+                <Button type="button" variant="secondary" onClick={() => setFlaggingBooking(null)}>
+                  Cancel
+                </Button>
+                <Button type="submit" variant="danger" className="font-bold">
+                  Send Live Flag Now
+                </Button>
+              </div>
+            </form>
+          )}
+        </Modal>
 
         {/* Modal */}
         <Modal

@@ -54,7 +54,30 @@ Apply PostgreSQL database schema migrations in sequential order:
 4. supabase/migrations/004_security_rls_and_owasp_hardening.sql
 5. supabase/migrations/005_user_app_state_realtime.sql
 6. supabase/migrations/006_partner_ownership_and_privileged_rpc_lockdown.sql
+7. supabase/migrations/007_unique_usernames.sql
+8. supabase/migrations/008_profile_contact_fields.sql
+9. supabase/migrations/009_profile_avatars.sql
 ```
+
+Migration 007 backfills usernames for existing profiles and enforces a
+case-insensitive unique username for new accounts: 3–20 lowercase characters,
+beginning with a letter, using letters/numbers/underscores, with at most four
+digits. Apply it before deploying the username-required registration and
+profile forms. Run `supabase/tests/008_username_constraints.sql` against a
+disposable local Supabase database after `supabase db reset`. Migration 008
+persists profile city/address/emergency-contact fields under the same owner-only
+profile RLS policy. Residential address and emergency contact remain optional.
+Phone is required by the account/profile flow and checked on new or updated
+profile rows. The corresponding field constraint test is
+`supabase/tests/009_profile_fields.sql`.
+Migration 009 creates a public-display-only avatar bucket with a 5 MB JPEG
+limit. Authenticated users can upload or remove objects only in their own
+user-ID folder. Profile photo files are cropped to 512×512 and compressed in
+the browser before upload. Do not store government ID scans or other sensitive
+documents in this public bucket.
+Verify bucket settings and owner-scoped storage policies with
+`supabase/tests/010_profile_avatar_storage.sql` after applying the migration in
+a disposable local Supabase database.
 
 ### 4. Run Development Server
 ```bash

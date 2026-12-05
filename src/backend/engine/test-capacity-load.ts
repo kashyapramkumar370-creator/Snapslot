@@ -145,6 +145,7 @@ async function runCapacityBenchmark() {
     holdId: holdForScan.holdId!,
     bookingCode: 'SS-BENCH-QR-01',
     paymentId: 'pay_bench_qr',
+    paymentVerified: true,
     guestName: 'Benchmark Tester',
     guestPhone: '+91 99999 88888',
     checkinPin: '776655'

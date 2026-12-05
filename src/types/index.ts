@@ -3,6 +3,8 @@ export type UserRole = 'customer' | 'host' | 'staff' | 'admin';
 export interface Profile {
   id: string;
   email: string;
+  /** Required for persisted customer/partner accounts; optional only for legacy/demo fixtures. */
+  username?: string;
   full_name: string;
   phone: string;
   role: UserRole;
@@ -108,7 +110,7 @@ export interface Booking {
   qr_code_data: string;
   checkin_pin: string;
   payment_id?: string;
-  payment_method?: 'pay_at_hotel' | 'upi' | 'card' | 'netbanking';
+  payment_method?: 'pay_at_hotel' | 'upi' | 'card' | 'netbanking' | 'wallet_credits';
   commission_rate?: number; // e.g. 0.15 (15%)
   commission_amount?: number; // SnapSlot commission e.g. 15% of room_price
   payment_status: 'pending' | 'paid' | 'refunded' | 'failed';
@@ -195,6 +197,25 @@ export interface SupportTicket {
   message: string;
   status: 'open' | 'in_progress' | 'resolved' | 'closed';
   created_at: string;
+}
+
+export interface GuestIssueFlag {
+  id: string;
+  hotel_id: string;
+  hotel_name?: string;
+  booking_id?: string;
+  booking_code?: string;
+  user_id: string;
+  customer_name: string;
+  customer_phone?: string;
+  issue_type: 'ac_cooling' | 'cleanliness' | 'checkin_delay' | 'wifi_power' | 'water_amenities' | 'other';
+  message: string;
+  priority: 'urgent' | 'normal';
+  status: 'live_flag' | 'acknowledged' | 'resolved';
+  partner_note?: string;
+  created_at: string;
+  acknowledged_at?: string;
+  resolved_at?: string;
 }
 
 export interface SearchFilters {

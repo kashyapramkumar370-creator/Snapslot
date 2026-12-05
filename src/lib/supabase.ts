@@ -19,13 +19,15 @@ const metaEnv = typeof process !== 'undefined' && process.env
 const supabaseUrl = metaEnv.VITE_SUPABASE_URL || 'https://lvmobsuiggnbchohawpo.supabase.co';
 const supabaseAnonKey = metaEnv.VITE_SUPABASE_ANON_KEY || 'sb_publishable_ia6UDnAhgabpsOKX2KSWog_Ueb7rdGt';
 
-// Initialize Supabase client only if global WebSocket or browser environment exists, avoiding Node.js v20 crash
+// Supabase client — used ONLY for database operations (profiles, bookings, etc.)
+// All authentication is handled by Clerk. Supabase auth is disabled.
 const isBrowser = typeof window !== 'undefined';
 export const supabase = createClient(supabaseUrl, supabaseAnonKey, {
-  auth: { persistSession: isBrowser },
+  auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false },
   realtime: isBrowser ? undefined : { transport: class DummySocket {} as any }
 });
 
+// Database is live but auth is now Clerk-only. Keep this flag for database operations.
 export const isLiveSupabase = true;
 
 // ── Realistic Pre-Seeded Inventory: Hotels ──
@@ -864,6 +866,7 @@ export const INITIAL_PROFILES: Profile[] = [
   {
     id: 'usr-customer-001',
     email: 'aditya.verma@gmail.com',
+    username: 'adityaverma',
     full_name: 'Aditya Verma',
     phone: '+91 98765 43210',
     role: 'customer',
@@ -875,11 +878,13 @@ export const INITIAL_PROFILES: Profile[] = [
     emergency_contact: '+91 94150 11223 (Father)',
     avatar_url: 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=200&auto=format&fit=crop&q=80',
     wallet_balance: 0,
-    created_at: new Date().toISOString()
+    created_at: new Date().toISOString(),
+    is_demo: true
   },
   {
     id: 'usr-host-001',
     email: 'rajesh.heritage@gmail.com',
+    username: 'rajeshheritage',
     full_name: 'Rajesh Khanna (Heritage Hotels)',
     phone: '+91 98111 22334',
     role: 'host',
@@ -888,11 +893,13 @@ export const INITIAL_PROFILES: Profile[] = [
     id_verified: true,
     avatar_url: 'https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?w=200&auto=format&fit=crop&q=80',
     wallet_balance: 0,
-    created_at: new Date().toISOString()
+    created_at: new Date().toISOString(),
+    is_demo: true
   },
   {
     id: 'usr-admin-001',
     email: 'admin@snapslot.in',
+    username: 'snapslotadmin',
     full_name: 'SnapSlot Super Admin',
     phone: '+91 99999 00001',
     role: 'admin',
@@ -901,6 +908,7 @@ export const INITIAL_PROFILES: Profile[] = [
     id_verified: true,
     avatar_url: 'https://images.unsplash.com/photo-1472099645785-5658abf4ff4e?w=200&auto=format&fit=crop&q=80',
     wallet_balance: 5000,
-    created_at: new Date().toISOString()
+    created_at: new Date().toISOString(),
+    is_demo: true
   }
 ];

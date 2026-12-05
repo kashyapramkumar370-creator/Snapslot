@@ -32,7 +32,7 @@ import { Membership } from '@/pages/Membership';
 
 // Fast Express Check-in Scanner
 import { PartnerScanner } from '@/pages/staff/PartnerScanner';
-import { SupabaseAuthSync } from '@/components/auth/SupabaseAuthSync';
+import { ClerkAuthSync } from '@/components/auth/ClerkAuthSync';
 import { SnapSlotChatWidget } from '@/components/chat/SnapSlotChatWidget';
 
 // Host Pages
@@ -63,7 +63,7 @@ const PublicLayout: React.FC<{ children: React.ReactNode }> = ({ children }) => 
 export const App: React.FC = () => {
   return (
     <BrowserRouter>
-      <SupabaseAuthSync />
+      <ClerkAuthSync />
       <SnapSlotChatWidget />
       <Routes>
         {/* Customer Public Routes */}

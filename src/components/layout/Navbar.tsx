@@ -4,13 +4,15 @@ import {
   Menu, X, ChevronDown, User, Building2, 
   Coins, LogOut, Bed, CalendarCheck, Shield, Home as HomeIcon 
 } from 'lucide-react';
-import { useAppStore } from '@/services/store';
+import { useClerk } from '@clerk/react';
+import { rememberResumePath, useAppStore } from '@/services/store';
 import { SnapSlotLogo } from '@/components/common/SnapSlotLogo';
-import { isLiveSupabase, supabase } from '@/lib/supabase';
+import { flushCloudState } from '@/services/cloudState';
 
 export const Navbar: React.FC = () => {
   const navigate = useNavigate();
   const location = useLocation();
+  const { signOut } = useClerk();
   const { currentUser, logout } = useAppStore();
   const [isMenuOpen, setIsMenuOpen] = useState(false);
   const [isUserDropdownOpen, setIsUserDropdownOpen] = useState(false);
@@ -32,15 +34,21 @@ export const Navbar: React.FC = () => {
   }, [isUserDropdownOpen]);
 
   const handleLogout = async () => {
-    if (isLiveSupabase) {
+    if (currentUser && !currentUser.is_demo) {
+      rememberResumePath(currentUser.id, `${location.pathname}${location.search}`);
+      await flushCloudState(currentUser.id);
+    }
+
+    // Sign out from Clerk only for real Clerk sessions
+    if (currentUser && !currentUser.is_demo) {
       try {
-        const { error } = await supabase.auth.signOut();
-        if (error) console.error('Supabase sign out failed:', error.message);
+        await signOut();
       } catch (error) {
-        console.error('Supabase sign out failed:', error);
+        console.error('Clerk sign out failed:', error);
       }
     }
-    logout();
+
+    logout(`${location.pathname}${location.search}`);
     setIsUserDropdownOpen(false);
     setIsMenuOpen(false);
     navigate('/');
@@ -193,7 +201,15 @@ export const Navbar: React.FC = () => {
                         </Link>
                       </div>
 
-                      <div className="pt-1 border-t border-slate-100">
+                      <div className="pt-1 border-t border-slate-100 space-y-1">
+                        <Link
+                          to="/login"
+                          onClick={() => setIsUserDropdownOpen(false)}
+                          className="w-full flex items-center gap-2.5 px-3 py-2 text-xs font-bold text-blue-600 rounded-xl hover:bg-blue-50 transition-colors"
+                        >
+                          <Shield className="w-4 h-4" />
+                          <span>Switch Portal / Demo ID</span>
+                        </Link>
                         <button
                           onClick={handleLogout}
                           className="w-full flex items-center gap-2.5 px-3 py-2 text-xs font-bold text-rose-600 rounded-xl hover:bg-rose-50 transition-colors"
