@@ -20,44 +20,8 @@ cd REALSNAPSLOT
 npm install
 ```
 
-### 2. Environment Configuration
-Copy `.env.example` to `.env` and configure your credentials:
-```bash
-cp .env.example .env
-```
 
-Key environment variables:
-```ini
-# App Configuration
-VITE_SUPABASE_URL=https://your-project.supabase.co
-VITE_SUPABASE_ANON_KEY=your-anon-key-here
-SUPABASE_URL=https://your-project.supabase.co
-SUPABASE_SECRET_KEY=your-server-only-secret-key
 
-# Razorpay Payment Gateway (Indian Payments)
-VITE_RAZORPAY_KEY_ID=rzp_test_your_key_here
-RAZORPAY_KEY_SECRET=your_razorpay_secret_here
-RAZORPAY_WEBHOOK_SECRET=your_webhook_secret_here
-
-# Email and chat providers (server-only)
-RESEND_API_KEY=re_your_resend_api_key
-GEMINI_API_KEY=your-chat-provider-api-key
-```
-
-### 3. Database Migrations
-Apply PostgreSQL database schema migrations in sequential order:
-```bash
-# In your PostgreSQL / Supabase SQL Editor:
-1. supabase/migrations/001_initial_schema.sql
-2. supabase/migrations/002_rls_and_functions.sql
-3. supabase/migrations/003_real_concurrency_engine_and_full_schema.sql
-4. supabase/migrations/004_security_rls_and_owasp_hardening.sql
-5. supabase/migrations/005_user_app_state_realtime.sql
-6. supabase/migrations/006_partner_ownership_and_privileged_rpc_lockdown.sql
-7. supabase/migrations/007_unique_usernames.sql
-8. supabase/migrations/008_profile_contact_fields.sql
-9. supabase/migrations/009_profile_avatars.sql
-```
 
 Migration 007 backfills usernames for existing profiles and enforces a
 case-insensitive unique username for new accounts: 3–20 lowercase characters,
